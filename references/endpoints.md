@@ -1,6 +1,6 @@
 # B 站接口总表（按业务域）
 
-> 全部来自上游仓库 `bilibili-API-collect/docs`，已按"查公开数据"的用途筛选。
+> 全部来自 `inkn/bilibili-API` 的 `docs/`（已关停的 `bilibili-API-collect` 的 fork），已按"查公开数据"的用途筛选。
 > 表中「上游」列是该接口在仓库里的文档路径，需要完整字段时去那个文件查（见 `upstream.md`）。
 > 鉴权说明：`无`=直接 GET；`WBI`=需 w_rid/wts 签名；`Cookie`=需 SESSDATA；`UA`=UA/Referer 合规即可。
 

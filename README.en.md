@@ -6,7 +6,7 @@ An unofficial bilibili CLI plus Agent Skill: query public data with one command,
 
 > **For learning and testing only. Do not abuse.**
 >
-> - Not affiliated with bilibili. All endpoints are the ones the web client uses. Endpoint documentation is derived from [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect) (CC BY-NC 4.0, no commercial use).
+> - Not affiliated with bilibili. All endpoints are the ones the web client uses. Endpoint documentation comes from [inkn/bilibili-API](https://github.com/inkn/bilibili-API), a fork of `SocialSisterYi/bilibili-API-collect` (the original was shut down and its docs deleted on 2026-01-28), used under CC BY-NC 4.0.
 > - Follow the site's terms and keep request rates low; do not use this for view farming, scraping private data, bulk actions on other accounts, or anything unlawful.
 > - You are responsible for any account penalty, data loss or other consequence of using this project.
 > - Redact `SESSDATA`, `bili_jct`, `accessKey` and `refresh` before posting logs, issues or screenshots.
@@ -22,11 +22,21 @@ An unofficial bilibili CLI plus Agent Skill: query public data with one command,
 
 ## Where the docs come from
 
-Endpoint tables, parameters and error codes are compiled with reference to [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect), a community-maintained documentation collection. This project does not bundle it; see [references/upstream.md](references/upstream.md) for how to look things up.
+Endpoint tables, parameters and error codes are compiled from the `docs/` of [inkn/bilibili-API](https://github.com/inkn/bilibili-API). It is a preserved fork of [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect); the fork chain is `SocialSisterYi/bilibili-API-collect → Chilfish/bilibili-API → inkn/bilibili-API`.
 
-- Upstream: <https://github.com/SocialSisterYi/bilibili-API-collect>
-- Upstream docs are **CC BY-NC 4.0**: no commercial use, attribution required. The parts of `references/` derived from it carry the same restriction.
+- Original repo: on 2026-01-28 its maintainer received a lawyer's letter from bilibili's counsel alleging systematic collection and public distribution of non-public API documentation. It was shut down, all docs and source deleted, and now only shows a `# Deprecated` notice.
+- The address this project actually references: <https://github.com/inkn/bilibili-API> (default branch `master`, `docs/` still readable).
+- License: the fork still carries its `LICENSE`, **CC BY-NC 4.0** (no commercial use, attribution required). The parts of `references/` derived from it keep that restriction.
 - This repository's own code (`scripts/bili.py`) is MIT; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+- The docs' warning still applies: do not abuse it, use it for learning and testing only, and treat struck-through endpoints as deprecated.
+
+## Legal and usage risk
+
+The original repo was closed not because its docs were inaccurate, but because **publishing non-public API documentation** was itself the complained-about act. `inkn/bilibili-API` merely preserves the deleted copy and grants no extra authorization; this project's `references/` is the same kind of content and carries the same kind of risk if published.
+
+- Self-hosting or private study is comparatively low-risk; public forks, redistribution or commercial use need your own legal and ToS assessment first.
+- If you only need a working CLI, keep `scripts/bili.py` and leave `references/` local instead of publishing it.
+- Endpoints change; the docs are a snapshot. Account penalties, data loss and compliance risk from using this project are your own.
 
 ## Install
 
@@ -154,7 +164,8 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) and [CONTRIBUTING.md](CONTRIBUTIN
 ## License and sources
 
 - This repository's own code (`scripts/bili.py`, workflows) is [MIT](LICENSE).
-- Documentation content in `references/` derived from [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect) is under upstream **CC BY-NC 4.0**: no commercial use, attribution required.
+- Documentation content in `references/` comes from [inkn/bilibili-API](https://github.com/inkn/bilibili-API), a preserved fork of `SocialSisterYi/bilibili-API-collect` (the original is shut down and deleted).
+- The fork's `LICENSE` is **CC BY-NC 4.0** (no commercial use, attribution required); `references/` keeps that restriction.
 - Full details in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-Not an official bilibili project and not affiliated with bilibili. **The API documentation derived from upstream is for learning and testing only, with no commercial use**; the code is MIT. Endpoints may break when the site changes, and you use it at your own risk.
+Not an official bilibili project and not affiliated with bilibili. **The API documentation derived from the fork is for learning and testing only, with no commercial use**; the code is MIT. Endpoints may break when the site changes, and you use it at your own risk.

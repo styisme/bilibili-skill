@@ -6,7 +6,7 @@
 
 > **仅供学习与测试使用，请勿滥用。**
 >
-> - 本项目与哔哩哔哩官方无关，接口全部来自网页端公开请求；接口文档整理自 [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect)（CC BY-NC 4.0，禁止商业使用）
+> - 本项目与哔哩哔哩官方无关，接口全部来自网页端公开请求；接口文档整理自 [inkn/bilibili-API](https://github.com/inkn/bilibili-API)（`SocialSisterYi/bilibili-API-collect` 的 fork，原仓库已于 2026-01-28 关停并删除文档），按 CC BY-NC 4.0 使用
 > - 请遵守站点用户协议，控制请求频率；不要用于刷量、爬取隐私数据、批量操作他人账号或任何违法用途
 > - 因使用本项目造成的账号处罚、数据丢失、不良影响及后果，由使用者自行承担
 > - 上传日志、Issue 或截图前请脱敏，删掉 `SESSDATA`、`bili_jct`、`accessKey`、`refresh` 等凭据
@@ -22,12 +22,21 @@
 
 ## 接口文档来源
 
-端点、参数与错误码的整理参考了 [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect)——社区维护的哔哩哔哩接口文档合集，本项目不打包它，只在需要时按 [references/upstream.md](references/upstream.md) 里的路径查原文。
+端点、参数与错误码整理自 [inkn/bilibili-API](https://github.com/inkn/bilibili-API) 的 `docs/`。它是 [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect) 的保留副本，fork 链为 `SocialSisterYi/bilibili-API-collect → Chilfish/bilibili-API → inkn/bilibili-API`。
 
-- 上游仓库主页：<https://github.com/SocialSisterYi/bilibili-API-collect>
-- 文档按 **CC BY-NC 4.0** 分发：禁止商业使用，转载请注明作者；`references/` 中整理自上游的部分同样受此约束
+- 原仓库现状：2026-01-28 收到 B 站委托律师事务所的律师函，被指控“系统性收集、整理并公开传播非公开 API 文档”，已停止维护并删除全部文档与源码，原地址只剩一份 `# Deprecated` 声明
+- 本项目实际参考的地址：<https://github.com/inkn/bilibili-API>（默认分支 `master`，`docs/` 仍然可读）
+- 许可：该 fork 保留了 `LICENSE`，为 **CC BY-NC 4.0**——禁止商业使用、需署名；`references/` 中整理自这份文档的部分沿用此约束
 - 本仓库自己的代码（`scripts/bili.py`）按 MIT 分发，详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
-- 上游也明确写了「请勿滥用，仅用于学习和测试」，并用 `~~删除线~~` 标记废弃接口；跟进时以它的最新版本为准
+- 文档里的提醒仍然有效：请勿滥用，仅用于学习和测试，带 `~~删除线~~` 的接口视为废弃
+
+## 法律与使用风险
+
+原仓库被关停的直接原因不是“文档写错了”，而是**公开传播非公开 API 文档**这一行为本身。`inkn/bilibili-API` 只是保留了被删除的副本，并没有获得额外授权；本项目的 `references/`（端点、参数、字段、错误码、签名规则）属于同类内容，公开发布存在同样性质的风险。
+
+- 自行部署、私下学习使用，风险相对可控；公开 fork、二次分发或用于商业项目，请先自行评估当地法律与站点协议
+- 如果你只是需要一个能跑的 CLI，可以只保留 `scripts/bili.py`，把 `references/` 留在本地、不入公开仓库
+- 接口随时会变，文档只是快照；因使用本项目产生的账号、数据与合规风险由使用者自行承担
 
 ## 安装
 
@@ -164,10 +173,11 @@ python -X utf8 scripts/bili.py --help
 
 ## 声明
 
-本项目为非官方工具，与哔哩哔哩无隶属关系。**整理自上游的接口文档部分仅供学习与测试，禁止商业使用**；代码部分遵循 MIT。接口可能随站点改版失效，因使用本项目产生的账号、数据与合规风险由使用者自行承担。
+本项目为非官方工具，与哔哩哔哩无隶属关系。**整理自上游快照的接口文档部分仅供学习与测试，禁止商业使用**；代码部分遵循 MIT。接口可能随站点改版失效，因使用本项目产生的账号、数据与合规风险由使用者自行承担。
 
 ## License 与来源
 
 - 本仓库自己的代码（`scripts/bili.py`、workflow）采用 [MIT](LICENSE)
-- `references/` 中整理自 [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect) 的文档内容遵循上游 **CC BY-NC 4.0**，禁止商业使用，转载请注明来源
+- `references/` 整理自 [inkn/bilibili-API](https://github.com/inkn/bilibili-API)（`SocialSisterYi/bilibili-API-collect` 的 fork，原仓库已关停删档）
+- 该 fork 的 `LICENSE` 为 **CC BY-NC 4.0**：禁止商业使用、需署名；`references/` 按此约束沿用
 - 完整说明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)

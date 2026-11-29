@@ -1,6 +1,6 @@
 # 创作中心接口（member.bilibili.com / api.bilibili.com/studio）
 
-上游文档：`bilibili-API-collect/docs/creativecenter/` 下 6 个文件（opus、railgun、season、statistics&data、upload、videos），共 38 个接口。本文只记实际会用到的：路径、参数、返回要点、实测结论。字段全集回查上游文档。
+上游文档：`inkn/bilibili-API` 的 `docs/creativecenter/` 下 6 个文件（opus、railgun、season、statistics&data、upload、videos），共 38 个接口（该仓库是已关停的 `bilibili-API-collect` 的 fork）。本文只记实际会用到的：路径、参数、返回要点、实测结论。字段全集回查 fork 的文档。
 
 ## 鉴权
 

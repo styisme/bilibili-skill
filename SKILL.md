@@ -9,7 +9,8 @@ description: 查询并整理 B 站（bilibili / 哔哩哔哩）的公开数据�
 每个子命令对应 API 文档里的一个真实接口，输出 UTF-8 JSON。参考文档在 `references/`。
 
 > 仅供学习与测试，请勿滥用，禁止商业使用。接口文档整理自
-> [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect)（CC BY-NC 4.0），
+> [inkn/bilibili-API](https://github.com/inkn/bilibili-API)（`SocialSisterYi/bilibili-API-collect` 的 fork；
+> 原仓库已于 2026-01-28 关停并删除文档），按 CC BY-NC 4.0 使用。
 > 本仓库代码为 MIT；详见 `THIRD-PARTY-NOTICES.md`。与哔哩哔哩官方无关，使用风险自负。
 
 ## 先选路径
@@ -315,4 +316,4 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" raw https://api.bilibili.com/x/xxx 
 - `references/fields.md`：视频/用户/评论/搜索/直播/番剧/动态的核心字段、评论区类型码、清晰度与格式码、分区 tid。
 - `references/auth.md`：WBI 签名算法（含重排表）、buvid3/4、Cookie 字段、公共错误码。
 - `references/creator.md`：创作中心 38 个接口的参数/返回/踩坑、上传五段链路、类型码与实测结论。
-- `references/upstream.md`：需要更细字段时，怎么找到上游 `bilibili-API-collect` 对应文档。
+- `references/upstream.md`：上游来源说明——实际参考 `inkn/bilibili-API`（原 `SocialSisterYi/bilibili-API-collect` 已关停删档），在线查文档走 fork 的 `docs/`。

@@ -27,7 +27,7 @@ bilibili-skill 是非官方工具，直接携带你的登录 Cookie 请求 B 站
 
 ## 上游文档与许可
 
-- 接口文档整理自 [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect)，遵循上游 **CC BY-NC 4.0**：禁止商业使用，转载请注明来源
+- 接口文档整理自 [inkn/bilibili-API](https://github.com/inkn/bilibili-API)（`SocialSisterYi/bilibili-API-collect` 的 fork，原仓库 2026-01-28 因律师函关停删档），遵循其 **CC BY-NC 4.0**：禁止商业使用，转载请注明来源
 - 本仓库代码（`scripts/bili.py`、workflows）为 MIT；两者边界见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
 - 项目仅供学习与测试，请勿滥用；与哔哩哔哩官方无隶属关系
 

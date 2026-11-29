@@ -38,7 +38,7 @@
 ## 协议
 
 - 本仓库代码（`scripts/bili.py`、workflows）：MIT
-- `references/` 中整理自 [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect) 的文档内容：CC BY-NC 4.0，禁止商业使用
+- `references/` 中整理自 [inkn/bilibili-API](https://github.com/inkn/bilibili-API)（原 `SocialSisterYi/bilibili-API-collect` 的 fork，原仓库已关停删档）的文档内容：CC BY-NC 4.0，禁止商业使用
 - 本声明与 `docs/AI-DEVELOPMENT-GUIDELINES.md` 遵循上游 CC BY 4.0
 
 详见 [LICENSE](LICENSE) 与 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。

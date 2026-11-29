@@ -2,15 +2,17 @@
 
 本仓库包含自己写的代码，也包含整理自社区文档的接口说明，两者许可不同，下面分开写清楚。
 
-## 1. 上游接口文档：SocialSisterYi/bilibili-API-collect
+## 1. 接口文档：inkn/bilibili-API（原 SocialSisterYi/bilibili-API-collect 的 fork）
 
-- 仓库：<https://github.com/SocialSisterYi/bilibili-API-collect>
-- 许可：**CC BY-NC 4.0**（署名—非商业性使用 4.0 国际）
-- 本项目用到的部分：`references/endpoints.md`、`references/fields.md`、`references/creator.md`、`references/auth.md` 中的端点路径、参数名、返回字段、错误码与签名规则，均参照上游 `docs/` 整理，未整篇复制
-- 约束：**禁止商业使用**；转载请注明来源与作者 ID；上游保留随时修改、停止维护或删档的权利
-- 上游自己的声明（摘要）：仅用于学习和测试、请勿滥用、因使用造成的后果与其作者无关、上传信息前必须脱敏（`SESSDATA`、`bili_jct` 等）
+- 实际参考仓库：<https://github.com/inkn/bilibili-API>（默认分支 `master`）
+- 来源链：`SocialSisterYi/bilibili-API-collect` → `Chilfish/bilibili-API` → `inkn/bilibili-API`
+- 原仓库现状：2026-01-28 收到 B 站委托律师事务所的律师函，被指控“系统性收集、整理并公开传播非公开 API 文档”，已停止维护、删除全部文档与源码，现仅剩 `# Deprecated` 声明
+- 许可：fork 内保留的 `LICENSE` 为 **CC BY-NC 4.0**（署名—非商业性使用 4.0 国际）
+- 本项目用到的部分：`references/endpoints.md`、`references/fields.md`、`references/creator.md`、`references/auth.md` 中的端点路径、参数名、返回字段、错误码与签名规则，均参照该仓库 `docs/` 整理，未整篇复制
+- 约束：**禁止商业使用**；转载请注明来源与作者 ID；fork 只是副本，不构成额外授权
+- 原项目声明（摘要）：仅用于学习和测试、请勿滥用、因使用造成的后果与其作者无关、上传信息前必须脱敏（`SESSDATA`、`bili_jct` 等）
 
-如果要把本项目的文档部分用于商业场景，请先自行联系上游取得授权；`scripts/bili.py` 的代码许可不覆盖这部分文档内容。
+如果要把本项目的文档部分用于商业场景，请先自行联系权利人取得授权；`scripts/bili.py` 的代码许可不覆盖这部分文档内容。
 
 ## 2. AI 开发规范：styisme/ai-development-guidelines
 

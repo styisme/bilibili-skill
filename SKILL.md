@@ -8,6 +8,10 @@ description: 查询并整理 B 站（bilibili / 哔哩哔哩）的公开数据�
 核心工具是 `scripts/bili.py`：已封装 WBI 签名、buvid3 获取、Cookie 复用、风控重试，
 每个子命令对应 API 文档里的一个真实接口，输出 UTF-8 JSON。参考文档在 `references/`。
 
+> 仅供学习与测试，请勿滥用，禁止商业使用。接口文档整理自
+> [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect)（CC BY-NC 4.0），
+> 本仓库代码为 MIT；详见 `THIRD-PARTY-NOTICES.md`。与哔哩哔哩官方无关，使用风险自负。
+
 ## 先选路径
 
 1. **要公开数据**（视频、用户、评论、弹幕、搜索、直播、番剧…）→ 直接跑 `scripts/bili.py`。

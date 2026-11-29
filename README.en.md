@@ -4,7 +4,12 @@
 
 An unofficial bilibili CLI plus Agent Skill: query public data with one command, and read/write your own Creator Center. Current version **v0.1.0**.
 
-> Not affiliated with bilibili. All endpoints are the ones the web client uses. You are responsible for your account and for complying with the site's terms; keep request rates low and do not use this for view farming, scraping private data, or any other abusive purpose.
+> **For learning and testing only. Do not abuse.**
+>
+> - Not affiliated with bilibili. All endpoints are the ones the web client uses. Endpoint documentation is derived from [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect) (CC BY-NC 4.0, no commercial use).
+> - Follow the site's terms and keep request rates low; do not use this for view farming, scraping private data, bulk actions on other accounts, or anything unlawful.
+> - You are responsible for any account penalty, data loss or other consequence of using this project.
+> - Redact `SESSDATA`, `bili_jct`, `accessKey` and `refresh` before posting logs, issues or screenshots.
 
 ## Features
 
@@ -14,6 +19,14 @@ An unofficial bilibili CLI plus Agent Skill: query public data with one command,
 - **Safe writes**: every write command is dry-run by default (prints method / URL / params with `csrf` masked); add `--yes` to actually send.
 - **Readable errors**: `-404 / -412 / -101 / -111 / 20082 / 20085 / 601 / 62003` are translated into a cause and a next step.
 - **Agent friendly**: JSON on stdout, `--pretty` to indent, `--raw` for the untouched payload.
+
+## Where the docs come from
+
+Endpoint tables, parameters and error codes are compiled with reference to [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect), a community-maintained documentation collection. This project does not bundle it; see [references/upstream.md](references/upstream.md) for how to look things up.
+
+- Upstream: <https://github.com/SocialSisterYi/bilibili-API-collect>
+- Upstream docs are **CC BY-NC 4.0**: no commercial use, attribution required. The parts of `references/` derived from it carry the same restriction.
+- This repository's own code (`scripts/bili.py`) is MIT; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 ## Install
 
@@ -124,9 +137,14 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) and [CONTRIBUTING.md](CONTRIBUTIN
 - [CHANGELOG.md](CHANGELOG.md) — release history and the single source of the version used by CI
 - [CONTRIBUTING.md](CONTRIBUTING.md) — environment, layout, validation and commit rules
 - [SECURITY.md](SECURITY.md) — credential handling and private reporting
+- [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) — upstream docs, dependencies and trademark attribution
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) — validation levels, CI constraints and release flow
 - [references/](references/) — endpoint tables, fields, auth details and Creator Center findings
 
-## License
+## License and sources
 
-MIT. Not an official bilibili project; endpoints may break when the site changes, and you use it at your own risk.
+- This repository's own code (`scripts/bili.py`, workflows) is [MIT](LICENSE).
+- Documentation content in `references/` derived from [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect) is under upstream **CC BY-NC 4.0**: no commercial use, attribution required.
+- Full details in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+Not an official bilibili project and not affiliated with bilibili. **The API documentation derived from upstream is for learning and testing only, with no commercial use**; the code is MIT. Endpoints may break when the site changes, and you use it at your own risk.

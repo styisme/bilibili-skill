@@ -27,6 +27,12 @@ Glob: **/bilibili-api-collect*/docs/**/*.md
 
 `raw.githubusercontent.com` 在部分网络环境会被重置，失败就退回 GitHub 页面用 `web_fetch`，或直接用 Browser Use 打开。
 
+## 许可与使用范围
+
+上游文档按 **CC BY-NC 4.0** 分发：禁止商业使用，转载请注明作者 ID；`references/` 中整理自上游的端点、字段和错误码同样受此约束。代码部分（`scripts/bili.py`）是本仓库的 MIT 实现，不包含上游原文。详见仓库根目录的 `THIRD-PARTY-NOTICES.md`。
+
+上游自己的声明是「请勿滥用，仅用于学习和测试」，并要求分享请求信息前脱敏 `SESSDATA`、`bili_jct` 等 Cookie；本技能沿用同样的边界。
+
 ## 目录地图
 
 | 主题 | 文件（相对 `docs/`） |

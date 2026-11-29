@@ -54,6 +54,13 @@ python -X utf8 scripts/bili.py video BV1xx411c7mD --pretty   # 需要网络，�
 - 修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR
 - 用户可见的变更必须更新 `CHANGELOG.md` 顶部对应版本，并同步 `scripts/bili.py` 的 `VERSION`
 
+## 文档来源与许可
+
+- `references/` 里的端点、字段和错误码整理自 [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect)，上游为 **CC BY-NC 4.0**：禁止商业使用，转载请注明来源
+- 提交到 `references/` 的内容必须与 CC BY-NC 4.0 兼容，不能引入不允许商用的第三方文本之外的冲突条款；不要把上游文档整篇复制进来
+- `scripts/bili.py` 与 workflows 为本仓库代码，MIT；完整边界见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
+- 本项目仅供学习与测试，不接受把项目用于刷量、爬取隐私或违反站点协议的使用方式
+
 ## 版本与发布
 
 版本号只有两个落点：`CHANGELOG.md` 顶部 `## [x.y.z]` 和 `scripts/bili.py` 的 `VERSION`，两者必须一致，CI 会校验。

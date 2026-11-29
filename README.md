@@ -4,7 +4,12 @@
 
 非官方的 B 站（bilibili）命令行工具 + Agent Skill：一条命令查公开数据，也能读写自己的创作中心。当前版本 **v0.1.0**。
 
-> 与哔哩哔哩官方无关。所有接口来自网页端公开请求，账号操作风险自负，请遵守站点用户协议、控制请求频率，不要用于刷量、爬取隐私数据或任何违规用途。
+> **仅供学习与测试使用，请勿滥用。**
+>
+> - 本项目与哔哩哔哩官方无关，接口全部来自网页端公开请求；接口文档整理自 [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect)（CC BY-NC 4.0，禁止商业使用）
+> - 请遵守站点用户协议，控制请求频率；不要用于刷量、爬取隐私数据、批量操作他人账号或任何违法用途
+> - 因使用本项目造成的账号处罚、数据丢失、不良影响及后果，由使用者自行承担
+> - 上传日志、Issue 或截图前请脱敏，删掉 `SESSDATA`、`bili_jct`、`accessKey`、`refresh` 等凭据
 
 ## 特性
 
@@ -14,6 +19,15 @@
 - **写操作安全模型**：所有写命令默认 dry-run，只打印 method / URL / 参数（csrf 打码），加 `--yes` 才真正发送。
 - **错误码翻译**：`-404 / -412 / -101 / -111 / 20082 / 20085 / 601 / 62003` 等直接给中文原因和处理建议。
 - **Agent 友好**：默认输出 UTF-8 JSON，`--pretty` 缩进、`--raw` 附原始响应，方便直接喂给模型。
+
+## 接口文档来源
+
+端点、参数与错误码的整理参考了 [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect)——社区维护的哔哩哔哩接口文档合集，本项目不打包它，只在需要时按 [references/upstream.md](references/upstream.md) 里的路径查原文。
+
+- 上游仓库主页：<https://github.com/SocialSisterYi/bilibili-API-collect>
+- 文档按 **CC BY-NC 4.0** 分发：禁止商业使用，转载请注明作者；`references/` 中整理自上游的部分同样受此约束
+- 本仓库自己的代码（`scripts/bili.py`）按 MIT 分发，详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
+- 上游也明确写了「请勿滥用，仅用于学习和测试」，并用 `~~删除线~~` 标记废弃接口；跟进时以它的最新版本为准
 
 ## 安装
 
@@ -134,13 +148,16 @@ python -X utf8 scripts/bili.py --help
 - [CHANGELOG.md](CHANGELOG.md) —— 版本记录，也是发布流水线读取版本号的唯一来源
 - [CONTRIBUTING.md](CONTRIBUTING.md) —— 环境、目录约定、验证与提交规范
 - [SECURITY.md](SECURITY.md) —— 凭据处理与私密报告渠道
+- [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) —— 上游接口文档、依赖与商标归属
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) —— 验证层级、CI 约束与发布链路
 - [references/](references/) —— 端点表、字段说明、登录细节、创作中心实测结论
 
 ## 声明
 
-本项目为非官方工具，接口可能随站点改版失效；因使用本项目产生的账号、数据与合规风险由使用者自行承担。
+本项目为非官方工具，与哔哩哔哩无隶属关系。**整理自上游的接口文档部分仅供学习与测试，禁止商业使用**；代码部分遵循 MIT。接口可能随站点改版失效，因使用本项目产生的账号、数据与合规风险由使用者自行承担。
 
-## License
+## License 与来源
 
-[MIT](LICENSE)
+- 本仓库自己的代码（`scripts/bili.py`、workflow）采用 [MIT](LICENSE)
+- `references/` 中整理自 [SocialSisterYi/bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect) 的文档内容遵循上游 **CC BY-NC 4.0**，禁止商业使用，转载请注明来源
+- 完整说明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)

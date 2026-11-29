@@ -1,0 +1,19 @@
+# 登录凭证：任何形式都不要进仓库
+scripts/bili_cookie*.txt
+**/bili_cookie.txt
+~/.bili_cookie
+*_account_*.json
+*.cookies.txt
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 本地临时产物
+_test_*.jpg
+_test_*.png
+*.log
+.DS_Store
+Thumbs.db

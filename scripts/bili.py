@@ -1,0 +1,2080 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+bili.py —— B 站（bilibili）公开数据查询 CLI
+
+设计目标：
+  1. 只依赖 requests（不引入第三方签名库），把 WBI 签名、buvid3 伪造、Cookie 复用这些
+     "每次都要重写一遍"的脏活固化下来；
+  2. 每个子命令对应 API 文档里的一个真实接口，参数名与文档一致，返回值做"轻量归一化"
+     （只保留高频字段 + 友好时间/时长），加 --raw 可取完整原始 JSON；
+  3. 默认输出 UTF-8 JSON，方便 Agent 直接读、再自行组织中文回答。
+
+常用示例：
+  python bili.py video BV1xx411c7mD              # 视频详情
+  python bili.py playurl BV1xx411c7mD --qn 64    # 取流地址（需登录才有高清）
+  python bili.py comments BV1xx411c7mD --sort 1  # 按点赞排序的评论
+  python bili.py search "罗小黑战记" --type video
+  python bili.py user 2                          # 用户空间信息
+  python bili.py user-videos 2 --ps 5
+  python bili.py live 3                          # 直播间信息
+  python bili.py raw https://api.bilibili.com/x/web-interface/nav --wbi
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+import urllib.parse
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone, timedelta
+
+import requests
+
+# ---------------------------------------------------------------- 常量与基础工具
+
+API = "https://api.bilibili.com"          # 主站 API 域名
+LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
+
+# WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
+MIXIN_KEY_ENC_TAB = [
+    46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49,
+    33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40,
+    61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11,
+    36, 20, 34, 44, 52,
+]
+
+# 默认 UA：文档多次强调 UA 不能含 curl / python / awa 等敏感子串，否则直接 -352
+DEFAULT_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+# 常见错误码 → 给 Agent 的下一步建议（code 来自 docs/misc/errcode.md）
+CODE_HINT = {
+    -101: "账号未登录：需要 Cookie(SESSDATA)，用 --cookie 或 BILI_SESSDATA 传入",
+    -352: "风控校验失败：UA 或 WBI 参数不合法，重试一次并确认 Referer 属于 .bilibili.com",
+    -412: "请求被拦截：客户端 IP 被风控，降低频率、稍后重试或换网络",
+    -403: "访问权限不足：多半需要登录或 WBI 签名",
+    -400: "请求错误：检查参数名与类型（多数 id 必须是数字）",
+    -404: "目标不存在或已删除",
+    -799: "请求过于频繁，需要等待",
+    62002: "稿件不可见（可能被删除或设为私密）",
+    62004: "稿件审核中",
+    62012: "稿件仅 UP 主自己可见",
+    12002: "评论区已关闭",
+    20103: "当前合集/稿件不属于登录账号：换账号或换对象，别硬删别人的东西",
+    20003: "创作中心服务端数据异常（接口当前不可用，不是参数问题）",
+    20080: "该稿件已在某个合集里：一个稿件只能进一个合集，先从原合集移除",
+    20085: "合集当前状态不允许编辑（常见于合集不存在 / 正在审核 / 已删除）",
+    20082: "合集创建被拒（提示“合集个数太多了”）：实测 Lv0 号 0 个合集也报此码，Lv4/36 粉的小号同样报；通常是账号未达到合集开通条件（粉丝量/创作中心权限），不是真到上限",
+    601: "上传被限流（406+code 601，带 v_voucher）：同一 IP 下换账号也一样报，属 IP/设备级冷却，等久一点再试，别连续预上传",
+    62003: "稿件审核中/待发布：拿不到详情，也无法作为合集素材",
+}
+
+CST = timezone(timedelta(hours=8))
+CACHE_DIR = os.path.join(os.environ.get("TEMP") or "/tmp", "bili_skill_cache")
+
+# 创作中心（member.bilibili.com）与电磁力（studio）两个域名，单独拎出来方便读
+MEMBER = "https://member.bilibili.com"
+STUDIO = "https://api.bilibili.com/studio/up-rating"
+
+# 数据看板的指标类型码（pandect / article/thirty / survey 共用）
+TREND_TYPES = {1: "播放", 2: "弹幕", 3: "评论", 4: "分享", 5: "投币", 6: "收藏", 7: "充电", 8: "点赞"}
+# 电磁力历史的维度码
+RATING_TYPES = {1: "创作力", 2: "影响力", 3: "信用分"}
+
+# 登录态默认落盘位置：技能脚本同目录的 bili_cookie.txt（与 Cookie 读取顺序保持一致）
+DEFAULT_COOKIE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bili_cookie.txt")
+QR_GENERATE = "https://passport.bilibili.com/x/passport-login/web/qrcode/generate"
+QR_POLL = "https://passport.bilibili.com/x/passport-login/web/qrcode/poll"
+
+
+# ---------------------------------------------------------------- 登录态解析（导入 / 扫码共用）
+
+# 各端导出里常见且真正需要的 cookie 名（其余 sider 字段一律忽略，避免把无用值塞进请求）
+COOKIE_KEYS = {
+    "SESSDATA", "bili_jct", "DedeUserID", "DedeUserID__ckMd5", "sid",
+    "buvid3", "buvid4", "b_nut", "bili_ticket", "bili_ticket_expires", "CURRENT_FNVAL",
+}
+
+
+def _cookies_from_obj(obj) -> dict:
+    """把单条账号对象拍平成 {cookie 名: 值}。兼容三种常见结构。"""
+    if not isinstance(obj, (dict, list)):
+        return {}
+    if isinstance(obj, list):  # 浏览器插件导出：[{name, value, domain, ...}, ...]
+        return {str(c.get("name")): str(c.get("value"))
+                for c in obj if isinstance(c, dict) and c.get("name") and c.get("value") is not None}
+    if isinstance(obj.get("cookies"), (dict, list)):  # PiliPlus / 各类客户端导出
+        return _cookies_from_obj(obj["cookies"])
+    # 直接就是一坨 cookie 名值对（可能混着 accessKey 等非 cookie 字段）
+    return {str(k): str(v) for k, v in obj.items()
+            if isinstance(v, (str, int)) and str(k) in COOKIE_KEYS}
+
+
+def parse_accounts(raw: str) -> list[dict]:
+    """把任意登录态文本解析成账号列表：[{mid, cookies}]。
+
+    支持：PiliPlus 账号导出 JSON（按 mid 分组）、浏览器 cookie JSON（数组或 {cookies:{}}）、
+    Netscape cookies.txt、以及最常见的 `SESSDATA=xxx; bili_jct=xxx` 串。
+    """
+    text = (raw or "").strip()
+    if not text:
+        return []
+    if text[0] in "{[":
+        try:
+            obj = json.loads(text)
+        except json.JSONDecodeError as e:
+            raise SystemExit(f"JSON 解析失败：{e}")
+        accounts = []
+        if isinstance(obj, dict):
+            # PiliPlus：{ "<mid>": {"cookies": {...}, "accessKey": ..., "refresh": ...} }
+            for k, v in obj.items():
+                if isinstance(v, dict) and "cookies" in v:
+                    ck = _cookies_from_obj(v)
+                    if ck:
+                        accounts.append({"mid": str(k) if str(k).isdigit() else None, "cookies": ck})
+        if accounts:
+            return accounts
+        ck = _cookies_from_obj(obj)
+        return [{"mid": None, "cookies": ck}] if ck else []
+    # Netscape cookies.txt：域名 \t 标志 \t 路径 \t 安全 \t 过期 \t 名 \t 值
+    if "\t" in text:
+        ck = {}
+        for line in text.splitlines():
+            if not line.strip() or line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            if len(parts) >= 7 and parts[5] in COOKIE_KEYS:
+                ck[parts[5]] = parts[6]
+        if ck:
+            return [{"mid": None, "cookies": ck}]
+    # 纯 k=v 串
+    ck = {}
+    for part in re.split(r"[;\n]", text):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            if k.strip() in COOKIE_KEYS or k.strip().endswith("__ckMd5"):
+                ck[k.strip()] = v.strip()
+    return [{"mid": None, "cookies": ck}] if ck else []
+
+
+def save_cookies(cookies: dict, path: str) -> str:
+    """把 cookie 写到本地文件（k=v; k2=v2）。POSIX 上顺手收权限，Windows 依赖目录 ACL。"""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("; ".join(f"{k}={v}" for k, v in cookies.items()))
+    if os.name == "posix":
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    return path
+
+
+def ts_str(ts) -> str:
+    """秒级时间戳 → 'YYYY-MM-DD HH:MM:SS'（北京时间），无效返回空串。"""
+    try:
+        return datetime.fromtimestamp(int(ts), CST).strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return ""
+
+
+def dur_str(seconds) -> str:
+    """秒 → 'H:MM:SS' 或 'MM:SS'，视频时长展示用。"""
+    try:
+        s = int(seconds)
+    except Exception:
+        return ""
+    h, rem = divmod(s, 3600)
+    m, sec = divmod(rem, 60)
+    return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
+
+
+def clean_html(text) -> str:
+    """去掉搜索接口标题里的 <em class="keyword"> 等标签，保留纯文本。"""
+    if not isinstance(text, str):
+        return text
+    text = re.sub(r"<[^>]+>", "", text)
+    return text.replace("&amp;", "&").replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">")
+
+
+def to_int(v, default=0):
+    try:
+        return int(v)
+    except Exception:
+        return default
+
+
+def compact(d: dict) -> dict:
+    """丢弃值为 None / 空串 / 空容器的键，让输出更像"人写的"而不是一堆 null。"""
+    out = {}
+    for k, v in d.items():
+        if v in (None, "", [], {}):
+            continue
+        out[k] = v
+    return out
+
+
+def bvid_or_aid(value: str):
+    """把用户给的任意形式（BV 号 / av 号 / 视频链接 / b23 短链）解析成查询参数。
+
+    返回 ("bvid", "BV...") 或 ("aid", 123)。b23.tv 短链会跟随重定向取真实链接。
+    """
+    raw = value.strip()
+    m = re.search(r"BV[0-9A-Za-z]{10}", raw)
+    if m:
+        return "bvid", m.group(0)
+    m = re.search(r"av(\d+)", raw, re.I)
+    if m:
+        return "aid", int(m.group(1))
+    if raw.isdigit():
+        return "aid", int(raw)
+    if raw.startswith("http") or "b23.tv" in raw:
+        # 短链/长链：跟随一次重定向，再从最终 URL 里抠 BV 号
+        r = requests.get(raw, headers={"User-Agent": DEFAULT_UA}, timeout=15, allow_redirects=True)
+        m = re.search(r"BV[0-9A-Za-z]{10}", r.url)
+        if m:
+            return "bvid", m.group(0)
+    raise SystemExit(f"无法识别视频标识：{value}")
+
+
+def vid_param(value: str) -> dict:
+    """生成 view 系列接口的 aid/bvid 参数对。"""
+    k, v = bvid_or_aid(value)
+    return {k: v}
+
+
+# ---------------------------------------------------------------- 客户端（Cookie + WBI）
+
+class BiliError(RuntimeError):
+    def __init__(self, code, message, url=""):
+        self.code = code
+        self.message = message
+        # URL 里可能带 csrf（bili_jct），任何输出前都要打码，别让凭证进日志/回答
+        self.url = re.sub(r"(csrf=)[^&]+", r"\1***", url or "")
+        super().__init__(f"code={code} message={message}")
+
+
+class BiliClient:
+    """一个带 Cookie、buvid3、WBI 签名缓存的 HTTP 会话。"""
+
+    def __init__(self, cookie: str | None = None, ua: str = DEFAULT_UA,
+                 referer: str = "https://www.bilibili.com/", timeout: int = 15,
+                 delay: float = 0.2, cookie_file: str | None = None, verbose: bool = False):
+        self.timeout = timeout
+        self.delay = delay
+        self.verbose = verbose
+        self.s = requests.Session()
+        self.s.headers.update({
+            "User-Agent": ua,
+            "Referer": referer,
+            "Origin": "https://www.bilibili.com",
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "zh-CN,zh;q=0.9",
+        })
+        self._mixin_key: str | None = None   # WBI mixin_key 缓存（全站统一，按天刷新）
+        self._view_cache: dict[str, dict] = {}  # 视频详情缓存，避免同一 bvid 反复查
+        self._load_cookie(cookie, cookie_file)
+        self._ensure_buvid()
+
+    # ---- Cookie 装载：优先级 显式参数 > 环境变量 > 文件（文件可以是 JSON 导出，也可以是 k=v 串）
+    def apply_cookies(self, cookies: dict):
+        """把 cookie 字典写进会话（统一挂到 .bilibili.com，主站/直播/搜索子域都能带上）。"""
+        for k, v in (cookies or {}).items():
+            self.s.cookies.set(k, v, domain=".bilibili.com", path="/")
+
+    def _load_cookie(self, cookie: str | None, cookie_file: str | None):
+        text = cookie or os.environ.get("BILI_COOKIE") or ""
+        if not text and os.environ.get("BILI_SESSDATA"):
+            text = "SESSDATA=" + os.environ["BILI_SESSDATA"]
+        paths = [cookie_file] if cookie_file else []
+        paths += [DEFAULT_COOKIE_PATH, os.path.expanduser("~/.bili_cookie")]
+        for p in paths:
+            if p and os.path.exists(p):
+                with open(p, encoding="utf-8") as f:
+                    text = text or f.read().strip()
+                break
+        if not text:
+            return
+        accounts = parse_accounts(text)
+        if accounts:
+            self.apply_cookies(accounts[0]["cookies"])
+        if self.verbose:
+            names = sorted(self.s.cookies.keys())
+            sys.stderr.write(f"[cookie] loaded: {', '.join(names)}\n")
+
+    # ---- buvid3：搜索、动态等接口要求 Cookie 里必须有 buvid3，没有就现场"领"一个
+    def _ensure_buvid(self):
+        if self.s.cookies.get("buvid3", domain=".bilibili.com"):
+            return
+        try:
+            r = self.s.get(f"{API}/x/frontend/finger/spi", timeout=self.timeout)
+            data = r.json().get("data") or {}
+            if data.get("b_3"):
+                self.s.cookies.set("buvid3", data["b_3"], domain=".bilibili.com", path="/")
+                self.s.cookies.set("b_nut", str(int(time.time())), domain=".bilibili.com", path="/")
+            if data.get("b_4"):
+                self.s.cookies.set("buvid4", data["b_4"], domain=".bilibili.com", path="/")
+        except Exception as e:
+            if self.verbose:
+                sys.stderr.write(f"[buvid] 获取失败（可忽略，部分接口仍可用）：{e}\n")
+
+    # ---- WBI：先取 nav 里的 img_key/sub_key，再按重排表算 mixin_key
+    def _fetch_mixin_key(self) -> str:
+        r = self.s.get(f"{API}/x/web-interface/nav", timeout=self.timeout)
+        data = (r.json() or {}).get("data") or {}
+        wbi = data.get("wbi_img") or {}
+        img = os.path.splitext(os.path.basename(wbi.get("img_url", "")))[0]
+        sub = os.path.splitext(os.path.basename(wbi.get("sub_url", "")))[0]
+        if not img or not sub:
+            raise BiliError(-999, "nav 接口未返回 wbi_img，无法完成 WBI 签名")
+        raw = img + sub
+        mixin = "".join(raw[i] for i in MIXIN_KEY_ENC_TAB)[:32]
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(os.path.join(CACHE_DIR, "wbi.json"), "w", encoding="utf-8") as f:
+            json.dump({"date": datetime.now(CST).strftime("%Y-%m-%d"), "mixin": mixin}, f)
+        return mixin
+
+    def mixin_key(self, force: bool = False) -> str:
+        """优先读当天缓存；缓存不存在或跨天则重新拉取（口令每日更替）。"""
+        if self._mixin_key and not force:
+            return self._mixin_key
+        path = os.path.join(CACHE_DIR, "wbi.json")
+        today = datetime.now(CST).strftime("%Y-%m-%d")
+        try:
+            with open(path, encoding="utf-8") as f:
+                cached = json.load(f)
+            if not force and cached.get("date") == today and cached.get("mixin"):
+                self._mixin_key = cached["mixin"]
+                return self._mixin_key
+        except Exception:
+            pass
+        self._mixin_key = self._fetch_mixin_key()
+        return self._mixin_key
+
+    def sign(self, params: dict) -> dict:
+        """WBI 签名：加 wts → 键名升序 → 百分号编码(大写/空格%20/过滤 !'()*) → MD5(串+mixin_key)。"""
+        p = {k: str(v) for k, v in params.items() if v is not None}
+        p["wts"] = str(round(time.time()))
+        # 文档提到个别字符会被风控，先统一过滤掉
+        p = {k: re.sub(r"[!'()*]", "", v) for k, v in p.items()}
+        ordered = {k: p[k] for k in sorted(p)}
+        query = urllib.parse.urlencode(ordered, quote_via=urllib.parse.quote, safe="")
+        p["w_rid"] = hashlib.md5((query + self.mixin_key()).encode()).hexdigest()
+        return p
+
+    # ---- 视频详情（带进程内缓存：playurl/subtitle/danmaku 都要 cid，避免同一 bvid 反复查）
+    def view(self, value: str) -> dict:
+        k, v = bvid_or_aid(value)
+        cache_key = f"{k}:{v}"
+        if cache_key not in self._view_cache:
+            body = self.get_json(f"{API}/x/web-interface/wbi/view", {k: v}, wbi=True, raw_response=True)
+            self._view_cache[cache_key] = body.get("data") or {}
+        return self._view_cache[cache_key]
+
+    # ---- 统一请求入口
+    def get_json(self, url: str, params: dict | None = None, wbi: bool = False,
+                 retry_wbi: bool = True, raw_response: bool = False):
+        params = {k: v for k, v in (params or {}).items() if v is not None}
+        if self.delay:
+            time.sleep(self.delay)
+        if wbi:
+            params = self.sign(params)
+        r = self.s.get(url, params=params, timeout=self.timeout)
+        if self.verbose:
+            sys.stderr.write(f"[GET] {r.url}\n")
+        if r.status_code != 200:
+            # 有些接口（如 preupload）出错时给非 200 + JSON 正文，正文里的 code 才是真原因
+            try:
+                eb = r.json()
+                if isinstance(eb, dict) and eb.get("code"):
+                    raise BiliError(eb.get("code"), eb.get("message") or eb.get("info") or f"HTTP {r.status_code}", r.url)
+            except BiliError:
+                raise
+            except Exception:
+                pass
+            raise BiliError(r.status_code, f"HTTP {r.status_code}", r.url)
+        try:
+            body = r.json()
+        except Exception:
+            snippet = (r.text or "")[:200].replace("\n", " ")
+            raise BiliError(-8888, f"返回非 JSON（可能被风控/需登录）：{snippet}", r.url)
+        code = body.get("code", 0)
+        if code != 0:
+            # WBI 相关接口偶发 -352，通常是口令过期：强制刷新一次 mixin_key 后重试
+            if wbi and retry_wbi and code in (-352, -403):
+                self.mixin_key(force=True)
+                params.pop("w_rid", None)
+                params.pop("wts", None)
+                return self.get_json(url, params, wbi=True, retry_wbi=False)
+            raise BiliError(code, body.get("message") or body.get("msg") or "", r.url)
+        return body if raw_response else body
+
+    def get_text(self, url: str, params: dict | None = None) -> str:
+        """取非 JSON 响应（弹幕 xml、字幕 json 等）。"""
+        if self.delay:
+            time.sleep(self.delay)
+        r = self.s.get(url, params=params or {}, timeout=self.timeout)
+        if r.status_code != 200:
+            raise BiliError(r.status_code, f"HTTP {r.status_code}", r.url)
+        # 弹幕 xml 是 deflate 压缩且响应头不带 charset，requests 会默认 ISO-8859-1 导致中文乱码，
+        # 这里直接按 UTF-8 解码字节流，最稳。
+        try:
+            return r.content.decode("utf-8", errors="replace")
+        except Exception:
+            return r.text
+
+    # ---- 写操作用：POST/PUT。member 域的接口必须带 member 的 Referer/Origin，否则容易被拦
+    @property
+    def csrf(self) -> str:
+        """CSRF Token 就是 Cookie 里的 bili_jct，所有写接口都要带它。"""
+        try:
+            return self.s.cookies.get("bili_jct", domain=".bilibili.com") or ""
+        except Exception:
+            return ""
+
+    def request(self, method: str, url: str, params=None, json_body=None, data=None,
+                files=None, headers=None, referer=MEMBER + "/", raw=False,
+                want_response=False, timeout=None):
+        """通用请求入口：写接口（投稿/合集/删除）和上传链路都走这里。
+
+        method         GET/POST/PUT/DELETE
+        params         URL 查询参数
+        json_body      以 JSON 发送的正文
+        data           表单正文或原始字节流（分片上传用 bytes）
+        files          多文件上传（上传封面用）
+        raw=True       不解析 JSON，直接返回文本（upos 分片返回的是纯文本）
+        want_response  返回 requests.Response，方便取响应头 ETag
+        """
+        if self.delay:
+            time.sleep(self.delay)
+        h = {"Referer": referer, "Origin": referer.rstrip("/")}
+        if headers:
+            h.update(headers)
+        r = self.s.request(method, url, params=params, json=json_body, data=data,
+                           files=files, headers=h, timeout=timeout or self.timeout, stream=False)
+        if self.verbose:
+            sys.stderr.write(f"[{method}] {r.status_code} {r.url}\n")
+        if want_response:
+            return r
+        if r.status_code not in (200, 206):
+            try:
+                eb = r.json()
+                if isinstance(eb, dict) and eb.get("code"):
+                    raise BiliError(eb.get("code"), eb.get("message") or eb.get("info") or f"HTTP {r.status_code}", r.url)
+            except BiliError:
+                raise
+            except Exception:
+                pass
+            raise BiliError(r.status_code, f"HTTP {r.status_code}", r.url)
+        text = r.content.decode("utf-8", errors="replace")
+        if raw:
+            return text
+        try:
+            body = r.json()
+        except Exception:
+            return text
+        code = body.get("code", 0) if isinstance(body, dict) else 0
+        if code != 0:
+            raise BiliError(code, body.get("message") or body.get("msg") or "", r.url)
+        return body
+
+
+# ---------------------------------------------------------------- 归一化（把原始 JSON 变成好读的字段）
+
+def norm_video(d: dict) -> dict:
+    owner = d.get("owner") or {}
+    stat = d.get("stat") or {}
+    pages = []
+    for p in (d.get("pages") or [])[:50]:
+        pages.append(compact({
+            "cid": p.get("cid"), "page": p.get("page"), "part": p.get("part"),
+            "duration": p.get("duration"), "duration_str": dur_str(p.get("duration")),
+        }))
+    return compact({
+        "bvid": d.get("bvid"), "aid": d.get("aid"),
+        "title": d.get("title"), "desc": d.get("desc"),
+        "cover": d.get("pic"),
+        "duration": d.get("duration"), "duration_str": dur_str(d.get("duration")),
+        "pub_time": d.get("pubdate"), "pub_time_str": ts_str(d.get("pubdate")),
+        "tid": d.get("tid"), "tname": d.get("tname"),
+        "owner": compact({"mid": owner.get("mid"), "name": owner.get("name"), "face": owner.get("face")}),
+        "stat": compact({k: stat.get(k) for k in
+                         ("view", "danmaku", "reply", "favorite", "coin", "share", "like", "now_rank", "his_rank")}),
+        "pages_count": d.get("videos"),
+        "pages": pages,
+        "url": f"https://www.bilibili.com/video/{d.get('bvid')}" if d.get("bvid") else None,
+        "subtitle": bool(((d.get("subtitle") or {}).get("list"))),
+    })
+
+
+def slim_item(x) -> dict:
+    """搜索类结果混杂多种对象，只保留通用高频字段，避免输出几十个无意义键。"""
+    if not isinstance(x, dict):
+        return {}
+    keep = {}
+    for k in ("result_type", "type", "bvid", "aid", "title", "author", "uname", "mid", "name",
+              "play", "video_review", "fans", "sign", "description", "arcurl", "pic", "cover",
+              "upic", "pubdate", "senddate", "duration", "like", "danmaku", "ctime", "review",
+              "official_verify", "level", "live_room", "is_live",
+              # 番剧/影视、专栏、话题等对象的关键 id，少一个就没法接着查详情
+              "season_id", "season_type_name", "media_id", "id", "index_title"):
+        v = x.get(k)
+        if v not in (None, "", [], {}):
+            keep[k] = v
+    for k in ("title", "description", "name"):
+        if isinstance(keep.get(k), str):
+            keep[k] = clean_html(keep[k])
+    return keep
+
+
+def norm_comment(r: dict) -> dict:
+    member = r.get("member") or {}
+    content = r.get("content") or {}
+    return compact({
+        "rpid": r.get("rpid"), "oid": r.get("oid"),
+        "user": member.get("uname"), "mid": member.get("mid"),
+        "level": (member.get("level_info") or {}).get("current_level"),
+        "time": r.get("ctime"), "time_str": ts_str(r.get("ctime")),
+        "like": r.get("like"), "reply_count": r.get("rcount"),
+        "text": content.get("message"),
+        "is_top": bool((r.get("reply_control") or {}).get("is_top")),
+    })
+
+
+# ---------------------------------------------------------------- 子命令实现
+
+def cmd_video(c: BiliClient, a) -> dict:
+    d = c.view(a.id)
+    out = norm_video(d)
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_pages(c: BiliClient, a) -> dict:
+    body = c.get_json(f"{API}/x/player/pagelist", vid_param(a.id))
+    pages = []
+    for p in body.get("data") or []:
+        pages.append(compact({"cid": p.get("cid"), "page": p.get("page"), "part": p.get("part"),
+                              "duration": p.get("duration"), "duration_str": dur_str(p.get("duration"))}))
+    return {"count": len(pages), "pages": pages}
+
+
+def cmd_playurl(c: BiliClient, a) -> dict:
+    params = vid_param(a.id)
+    cid = a.cid
+    if not cid:
+        # 未指定分P时取第 1P 的 cid（playurl 的 cid 是必填项）
+        pages = c.view(a.id).get("pages") or []
+        if not pages:
+            raise BiliError(-404, "拿不到 cid：视频可能不存在")
+        cid = pages[0].get("cid")
+    params.update({"cid": cid, "qn": a.qn, "fnver": 0, "fnval": a.fnval, "fourk": 1})
+    body = c.get_json(f"{API}/x/player/wbi/playurl", params, wbi=True, raw_response=True)
+    d = body.get("data") or {}
+    out = compact({
+        "quality": d.get("quality"), "format": d.get("format"),
+        "accept_quality": d.get("accept_quality"), "accept_description": d.get("accept_description"),
+        "duration": d.get("timelength"), "duration_str": dur_str((d.get("timelength") or 0) / 1000),
+        "cid": cid,
+    })
+    dash = d.get("dash") or {}
+    if dash:
+        out["video"] = [compact({
+            "id": v.get("id"), "codecs": v.get("codecs"), "width": v.get("width"),
+            "height": v.get("height"), "bandwidth": v.get("bandwidth"),
+            "url": v.get("baseUrl") or v.get("base_url"),
+        }) for v in (dash.get("video") or [])[:6]]
+        out["audio"] = [compact({
+            "id": x.get("id"), "bandwidth": x.get("bandwidth"),
+            "url": x.get("baseUrl") or x.get("base_url"),
+        }) for x in (dash.get("audio") or [])[:3]]
+    if d.get("durl"):
+        out["mp4"] = [compact({"order": x.get("order"), "length": x.get("length"), "url": x.get("url")})
+                      for x in d["durl"]]
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_subtitle(c: BiliClient, a) -> dict:
+    """取字幕：先拿视频详情里的 subtitle.list，再下载对应语言的 JSON 并拼成纯文本。"""
+    view = c.view(a.id)
+    items = ((view.get("subtitle") or {}).get("list")) or []
+    if not items:
+        return {"found": False, "note": "该稿件没有字幕（需要 UP 主上传或 AI 字幕已生成）"}
+    picked = [x for x in items if a.lang and a.lang in (x.get("lan") or "")] or items[:1]
+    result = []
+    for sub in picked:
+        url = sub.get("subtitle_url") or ""
+        if url.startswith("//"):
+            url = "https:" + url
+        raw = c.get_json(url)
+        body = raw.get("body") or []
+        text = "\n".join(x.get("content", "") for x in body)
+        result.append(compact({"lan": sub.get("lan"), "lan_doc": sub.get("lan_doc"),
+                               "url": url, "count": len(body), "text": text}))
+    return {"found": True, "subtitles": result}
+
+
+def cmd_tags(c: BiliClient, a) -> dict:
+    body = c.get_json(f"{API}/x/web-interface/view/detail/tag", vid_param(a.id))
+    tags = [compact({"tag_id": t.get("tag_id"), "name": t.get("tag_name"),
+                     "count": (t.get("count") or {}).get("use") if isinstance(t.get("count"), dict) else t.get("count")})
+            for t in (body.get("data") or [])]
+    return {"count": len(tags), "tags": tags}
+
+
+def cmd_related(c: BiliClient, a) -> dict:
+    body = c.get_json(f"{API}/x/web-interface/archive/related", vid_param(a.id))
+    items = [compact({"bvid": x.get("bvid"), "title": x.get("title"), "author": (x.get("owner") or {}).get("name"),
+                      "view": (x.get("stat") or {}).get("view"), "duration": x.get("duration"),
+                      "cover": x.get("pic"), "url": f"https://www.bilibili.com/video/{x.get('bvid')}"})
+             for x in (body.get("data") or [])[:a.limit]]
+    return {"count": len(items), "videos": items}
+
+
+def cmd_online(c: BiliClient, a) -> dict:
+    """同时在线人数：该接口必须带 cid（只给 bvid 会 -400），没传就自己从分P列表补上。"""
+    params = vid_param(a.id)
+    if not a.cid:
+        pages = c.view(a.id).get("pages") or []
+        if pages:
+            a.cid = pages[0].get("cid")
+    if not a.cid:
+        raise BiliError(-404, "拿不到 cid，无法查询同时在线人数")
+    params["cid"] = a.cid
+    body = c.get_json(f"{API}/x/player/online/total", params)
+    d = body.get("data") or {}
+    return compact({"bvid": d.get("bvid"), "cid": a.cid, "total": d.get("total"), "count": d.get("count")})
+
+
+def _resolve_aid(c: BiliClient, value: str) -> int:
+    k, v = bvid_or_aid(value)
+    if k == "aid":
+        return v
+    aid = c.view(value).get("aid")
+    if not aid:
+        raise BiliError(-404, f"找不到稿件：{value}")
+    return aid
+
+
+def cmd_comments(c: BiliClient, a) -> dict:
+    """评论区：用懒加载接口 v2/reply/wbi/main（旧的 v2/reply 现在对未登录请求常常返回空）。
+
+    分页靠 cursor.next 游标：第 1 页不带 next，之后把上一页的 cursor.next 作为 next 传回。
+    mode 3=按热度，mode 2=按时间。
+    """
+    oid = _resolve_aid(c, a.id) if a.type == 1 else a.oid
+    if not oid:
+        raise BiliError(-400, "非视频评论区需要用 --oid 指定目标 id")
+    mode = a.mode or (2 if a.sort == 0 else 3)
+    base = {"type": a.type, "oid": oid, "mode": mode, "plat": 1, "web_location": "1315875"}
+    target = max(1, a.pn)
+    cursor_next, data, hop = None, {}, 0
+    while hop < target:
+        params = dict(base)
+        if cursor_next:
+            params["next"] = cursor_next
+        body = c.get_json(f"{API}/x/v2/reply/wbi/main", params, wbi=True, raw_response=True)
+        data = body.get("data") or {}
+        cursor = data.get("cursor") or {}
+        cursor_next = cursor.get("next")
+        hop += 1
+        if cursor.get("is_end") or not cursor_next:
+            break
+    cursor = data.get("cursor") or {}
+    replies = [norm_comment(r) for r in (data.get("replies") or [])]
+    out = compact({
+        "oid": oid, "type": a.type, "mode": mode, "page": target,
+        "total": cursor.get("all_count"),
+        "has_more": not cursor.get("is_end"),
+        "next": cursor_next if not cursor.get("is_end") else None,
+        "up_top": norm_comment(data["top"]) if (data.get("top") or {}).get("rpid") else None,
+        "top_replies": [norm_comment(r) for r in (data.get("top_replies") or [])][:a.hot],
+        "replies": replies,
+    })
+    if a.raw:
+        out["raw"] = data
+    return out
+
+
+def cmd_search(c: BiliClient, a) -> dict:
+    body = c.get_json(f"{API}/x/web-interface/wbi/search/type",
+                      {"search_type": a.type, "keyword": a.keyword, "page": a.page, "order": a.order},
+                      wbi=True, raw_response=True)
+    d = body.get("data") or {}
+    result = d.get("result")
+    if isinstance(result, dict):  # 直播/主播搜索返回 obj
+        items = [slim_item(x) for x in (result.get("live_room") or result.get("live_user") or [])]
+    else:
+        items = [slim_item(x) for x in (result or [])]
+    out = compact({"type": a.type, "keyword": a.keyword,
+                   "page": d.get("page"), "pagesize": d.get("pagesize"),
+                   "total": d.get("numResults"), "items": items})
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_search_all(c: BiliClient, a) -> dict:
+    body = c.get_json(f"{API}/x/web-interface/wbi/search/all/v2", {"keyword": a.keyword},
+                      wbi=True, raw_response=True)
+    d = body.get("data") or {}
+    sections = []
+    for sec in (d.get("result") or []):
+        rt = sec.get("result_type")
+        data = sec.get("data") or []
+        if not isinstance(data, list):
+            data = [data]
+        sections.append({"type": rt, "count": len(data),
+                         "items": [slim_item(x) for x in data[:a.limit]]})
+    out = compact({"keyword": a.keyword, "total": d.get("numResults"),
+                   "top_counts": d.get("top_tlist"), "sections": sections})
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_hot_search(c: BiliClient, a) -> dict:
+    body = c.get_json(f"{API}/x/web-interface/wbi/search/square",
+                      {"limit": a.limit, "platform": "web"}, wbi=True, raw_response=True)
+    d = body.get("data") or {}
+    trend = (d.get("trending") or {}).get("list") or []
+    items = [compact({"keyword": x.get("keyword"), "show_name": x.get("show_name"),
+                      "icon": x.get("icon"), "heat": x.get("heat")}) for x in trend]
+    return {"count": len(items), "trending": items}
+
+
+def cmd_hot(c: BiliClient, a) -> dict:
+    body = c.get_json(f"{API}/x/web-interface/popular", {"pn": a.pn, "ps": a.ps}, raw_response=True)
+    d = body.get("data") or {}
+    vids = [compact({"bvid": x.get("bvid"), "title": x.get("title"),
+                     "author": (x.get("owner") or {}).get("name"), "mid": (x.get("owner") or {}).get("mid"),
+                     "view": (x.get("stat") or {}).get("view"), "like": (x.get("stat") or {}).get("like"),
+                     "danmaku": (x.get("stat") or {}).get("danmaku"),
+                     "duration": x.get("duration"), "cover": x.get("pic"),
+                     "pub_time_str": ts_str(x.get("pubdate")),
+                     "url": f"https://www.bilibili.com/video/{x.get('bvid')}"})
+            for x in (d.get("list") or [])]
+    out = compact({"page": a.pn, "count": len(vids), "no_more": d.get("no_more"), "videos": vids})
+    return out
+
+
+def cmd_ranking(c: BiliClient, a) -> dict:
+    body = c.get_json(f"{API}/x/web-interface/ranking/v2",
+                      {"rid": a.rid, "type": a.type}, wbi=True, raw_response=True)
+    # 注意：ranking/v2 的 data 是对象（含 list 字段），不是数组
+    d = body.get("data") or {}
+    vids = [compact({"bvid": x.get("bvid"), "title": x.get("title"),
+                     "author": (x.get("owner") or {}).get("name"),
+                     "view": (x.get("stat") or {}).get("view"), "like": (x.get("stat") or {}).get("like"),
+                     "score": x.get("score"), "cover": x.get("pic"),
+                     "url": f"https://www.bilibili.com/video/{x.get('bvid')}"})
+            for x in (d.get("list") or [])]
+    return compact({"rid": a.rid, "type": a.type, "note": d.get("note"), "count": len(vids), "videos": vids})
+
+
+def cmd_user(c: BiliClient, a) -> dict:
+    body = c.get_json(f"{API}/x/space/wbi/acc/info", {"mid": a.mid, "platform": "web"},
+                      wbi=True, raw_response=True)
+    d = body.get("data") or {}
+    official = d.get("official") or {}
+    vip = d.get("vip") or {}
+    out = compact({
+        "mid": d.get("mid"), "name": d.get("name"), "sex": d.get("sex"),
+        "face": d.get("face"), "sign": d.get("sign"),
+        "level": d.get("level"), "coins": d.get("coins"),
+        "fans": d.get("fans"), "following": d.get("following"), "friend": d.get("friend"),
+        "birthday": d.get("birthday"),
+        "official": compact({"role": official.get("role"), "title": official.get("title"),
+                             "desc": official.get("desc")}),
+        "vip": compact({"status": vip.get("status"), "label": vip.get("label")}),
+        "archive_count": (d.get("archive_count") if not isinstance(d.get("archive_count"), dict)
+                          else d["archive_count"].get("video")),
+        "url": f"https://space.bilibili.com/{d.get('mid')}" if d.get("mid") else None,
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_user_videos(c: BiliClient, a) -> dict:
+    """用户投稿列表。
+
+    主接口 x/space/wbi/arc/search 对未登录请求极易 -412（IP 风控），
+    因此失败时自动降级到 x/series/recArchivesByKeywords（文档标注"暂未发现风控校验"）。
+    两者字段不同，这里统一归一化成同一套输出，并用 source 字段标明来源。
+    """
+    try:
+        body = c.get_json(f"{API}/x/space/wbi/arc/search",
+                          {"mid": a.mid, "pn": a.pn, "ps": a.ps, "order": a.order, "keyword": a.keyword},
+                          wbi=True, raw_response=True)
+        d = body.get("data") or {}
+        lst = d.get("list") or {}
+        vlist = [compact({"bvid": x.get("bvid"), "aid": x.get("aid"), "title": x.get("title"),
+                          "play": x.get("play"), "comment": x.get("comment"),
+                          "created": x.get("created"), "created_str": ts_str(x.get("created")),
+                          "length": x.get("length"), "cover": x.get("pic"),
+                          "description": x.get("description")})
+                 for x in (lst.get("vlist") or [])]
+        page = d.get("page") or {}
+        return compact({"source": "space/arc/search", "mid": a.mid,
+                        "page": compact({"pn": page.get("pn"), "ps": page.get("ps"),
+                                         "count": page.get("count")}),
+                        "videos": vlist})
+    except BiliError as e:
+        if e.code not in (412, -352, -403):
+            raise
+        # 降级路径：orderby 用 views 表示按播放量，其余一律 pubdate
+        orderby = "views" if a.order in ("click", "views") else "pubdate"
+        body = c.get_json(f"{API}/x/series/recArchivesByKeywords",
+                          {"mid": a.mid, "keywords": a.keyword or "", "ps": a.ps,
+                           "pn": a.pn, "orderby": orderby}, raw_response=True)
+        d = body.get("data") or {}
+        vlist = [compact({"bvid": x.get("bvid"), "aid": x.get("aid"), "title": x.get("title"),
+                          "play": (x.get("stat") or {}).get("view"),
+                          "created": x.get("pubdate"), "created_str": ts_str(x.get("pubdate")),
+                          "length": dur_str(x.get("duration")), "cover": x.get("pic"),
+                          "description": x.get("desc")})
+                 for x in (d.get("archives") or [])]
+        page = d.get("page") or {}
+        return compact({"source": "series/recArchivesByKeywords（主接口被风控后自动降级）",
+                        "mid": a.mid, "page": page, "videos": vlist})
+
+
+def cmd_user_stat(c: BiliClient, a) -> dict:
+    rel = c.get_json(f"{API}/x/relation/stat", {"vmid": a.mid}).get("data") or {}
+    out = compact({"mid": rel.get("mid"), "follower": rel.get("follower"), "following": rel.get("following")})
+    try:
+        up = c.get_json(f"{API}/x/space/upstat", {"mid": a.mid}).get("data") or {}
+        out["archive_view"] = (up.get("archive") or {}).get("view")
+        out["likes"] = up.get("likes")
+    except BiliError:
+        pass
+    return out
+
+
+def cmd_live(c: BiliClient, a) -> dict:
+    info = c.get_json(f"{LIVE_API}/room/v1/Room/get_info", {"room_id": a.room_id}).get("data") or {}
+    out = compact({
+        "room_id": info.get("room_id"), "short_id": info.get("short_id"),
+        "uid": info.get("uid"), "title": info.get("title"),
+        "live_status": info.get("live_status"),
+        "live_status_text": {0: "未开播", 1: "直播中", 2: "轮播中"}.get(info.get("live_status")),
+        "online": info.get("online"), "attention": info.get("attention"),
+        "area_name": info.get("area_name"), "parent_area_name": info.get("parent_area_name"),
+        "description": info.get("description"),
+        "keyframe": info.get("keyframe"), "user_cover": info.get("user_cover"),
+        "live_time": info.get("live_time"),
+        "url": f"https://live.bilibili.com/{info.get('room_id')}" if info.get("room_id") else None,
+    })
+    # 顺带补一次主播信息（昵称/头像/粉丝数），失败不影响主结果
+    if info.get("uid"):
+        try:
+            anchor = c.get_json(f"{LIVE_API}/live_user/v1/Master/info", {"uid": info["uid"]}).get("data") or {}
+            i = anchor.get("info") or {}
+            out["anchor"] = compact({"uid": i.get("uid"), "name": i.get("uname"), "face": i.get("face"),
+                                     "follower": anchor.get("follower")})
+        except BiliError:
+            pass
+    return out
+
+
+def cmd_bangumi(c: BiliClient, a) -> dict:
+    params = {"season_id": a.season_id} if a.season_id else {"ep_id": a.ep_id}
+    body = c.get_json(f"{API}/pgc/view/web/season", params, raw_response=True)
+    d = body.get("result") or {}
+    eps = [compact({"ep_id": e.get("id"), "aid": e.get("aid"), "bvid": e.get("bvid"),
+                    "title": e.get("title"), "long_title": e.get("long_title"),
+                    "cover": e.get("cover"), "duration": e.get("duration"),
+                    "pub_time": e.get("pub_time"), "pub_index": e.get("pub_index")})
+           for e in (d.get("episodes") or [])]
+    out = compact({"season_id": d.get("season_id"), "title": d.get("title"),
+                   "type_name": d.get("type_name"), "cover": d.get("cover"),
+                   "evaluate": d.get("evaluate"), "total": d.get("total"),
+                   "new_ep": (d.get("new_ep") or {}).get("desc"),
+                   "stat": compact({"views": (d.get("stat") or {}).get("views"),
+                                    "favorites": (d.get("stat") or {}).get("favorites"),
+                                    "danmaku": (d.get("stat") or {}).get("danmakus")}),
+                   "episodes": eps})
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_dynamic(c: BiliClient, a) -> dict:
+    """用户空间动态。未登录时接口带 dm_img 系列风控，容易失败，故失败信息要讲清楚。"""
+    params = {"host_mid": a.mid, "offset": a.offset,
+              "timezone_offset": -480, "platform": "web",
+              "features": "itemOpusStyle,listOnlyfans,opusBigCover,onlyfansVote"}
+    body = c.get_json(f"{API}/x/polymer/web-dynamic/v1/feed/space", params, wbi=True, raw_response=True)
+    d = body.get("data") or {}
+    items = []
+    for it in (d.get("items") or []):
+        m = it.get("modules") or {}
+        author = m.get("module_author") or {}
+        dyn = m.get("module_dynamic") or {}
+        desc = dyn.get("desc") or {}
+        major = dyn.get("major") or {}
+        items.append(compact({
+            "id": it.get("id_str"), "type": it.get("type"),
+            "author": author.get("name"), "author_mid": author.get("mid"),
+            "pub_time": author.get("pub_ts"), "pub_time_str": ts_str(author.get("pub_ts")),
+            "text": desc.get("text"),
+            "major_type": major.get("type"),
+            "url": f"https://t.bilibili.com/{it.get('id_str')}" if it.get("id_str") else None,
+        }))
+    out = compact({"mid": a.mid, "count": len(items), "offset": d.get("offset"), "items": items})
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_fav(c: BiliClient, a) -> dict:
+    body = c.get_json(f"{API}/x/v3/fav/resource/list",
+                      {"media_id": a.media_id, "pn": a.pn, "ps": a.ps, "platform": "web"},
+                      raw_response=True)
+    d = body.get("data") or {}
+    info = d.get("info") or {}
+    medias = [compact({"bvid": x.get("bvid"), "title": x.get("title"), "cover": x.get("cover"),
+                       "duration": x.get("duration"),
+                       "upper": (x.get("upper") or {}).get("name"),
+                       "play": (x.get("cnt_info") or {}).get("play"),
+                       "fav_time": x.get("fav_time"), "fav_time_str": ts_str(x.get("fav_time")),
+                       "url": f"https://www.bilibili.com/video/{x.get('bvid')}"})
+              for x in (d.get("medias") or [])]
+    return compact({"media_id": a.media_id, "title": info.get("title"),
+                    "media_count": info.get("media_count"), "has_more": d.get("has_more"),
+                    "items": medias})
+
+
+def cmd_article(c: BiliClient, a) -> dict:
+    body = c.get_json(f"{API}/x/article/view", {"id": a.id}, wbi=True, raw_response=True)
+    d = body.get("data") or {}
+    stats = d.get("stats") or {}
+    out = compact({"id": d.get("id"), "title": d.get("title"), "summary": d.get("summary"),
+                   "banner": d.get("banner_url"),
+                   "author": (d.get("author") or {}).get("name"),
+                   "mid": (d.get("author") or {}).get("mid"),
+                   "publish_time": d.get("publish_time"), "publish_time_str": ts_str(d.get("publish_time")),
+                   "stats": compact({"view": stats.get("view"), "like": stats.get("like"),
+                                     "coin": stats.get("coin"), "favorite": stats.get("favorite"),
+                                     "reply": stats.get("reply")}),
+                   "url": f"https://www.bilibili.com/read/cv{d.get('id')}"})
+    if a.content:
+        html = d.get("content") or ""
+        text = re.sub(r"<br\s*/?>", "\n", html)
+        text = re.sub(r"</p>", "\n\n", text)
+        out["content_text"] = clean_html(text).strip()
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_audio(c: BiliClient, a) -> dict:
+    body = c.get_json("https://www.bilibili.com/audio/music-service-c/web/song/info",
+                      {"sid": a.sid}, raw_response=True)
+    d = body.get("data") or {}
+    return compact({"sid": d.get("sid"), "title": d.get("title"), "author": d.get("author"),
+                    "uname": d.get("uname"), "cover": d.get("cover"),
+                    "duration": d.get("duration"), "duration_str": dur_str(d.get("duration")),
+                    "stat": compact({"play": d.get("statistic", {}).get("play") if isinstance(d.get("statistic"), dict) else None})})
+
+
+def cmd_danmaku(c: BiliClient, a) -> dict:
+    """弹幕：接口返回 deflate 压缩的 XML，用正则抽 <d p="...">文本</d>，按出现时间排序。"""
+    cid = a.cid
+    if not cid:
+        pages = c.view(a.id).get("pages") or []
+        if not pages:
+            raise BiliError(-404, "拿不到 cid：视频可能不存在")
+        cid = pages[0].get("cid")
+    xml_text = c.get_text(f"{API}/x/v1/dm/list.so", {"oid": cid})
+    items = []
+    for m in re.finditer(r'<d p="([^"]+)">([^<]*)</d>', xml_text):
+        p, text = m.group(1), m.group(2)
+        parts = p.split(",")
+        try:
+            t = float(parts[0]); mode = int(parts[1]); size = int(parts[2]); color = int(parts[3])
+            send_ts = int(parts[4])
+        except Exception:
+            continue
+        items.append({"t": round(t, 1), "mode": mode, "size": size, "color": color,
+                      "send_time": send_ts, "text": text})
+    items.sort(key=lambda x: x["t"])
+    total = len(items)
+    if a.limit:
+        items = items[:a.limit]
+    return {"cid": cid, "total": total, "returned": len(items), "danmaku": items}
+
+
+# ---------------------------------------------------------------- 创作中心（member.bilibili.com）
+
+def _need_csrf(c: BiliClient) -> str:
+    """创作中心接口全部要求登录态，写操作还要 bili_jct 做 csrf 校验。"""
+    try:
+        sess = c.s.cookies.get("SESSDATA", domain=".bilibili.com")
+    except Exception:
+        sess = None
+    if not sess:
+        raise BiliError(-101, "创作中心接口需要登录：先 login-import 导入账号文件，或 login-qr 扫码")
+    csrf = c.csrf
+    if not csrf:
+        raise BiliError(-111, "Cookie 里缺 bili_jct（csrf），写操作做不了；请重新导入完整账号文件")
+    return csrf
+
+
+def _mask_csrf(d):
+    """dry-run 打印时把 csrf 打码：token 属于凭证，不该出现在日志/回答里。"""
+    if isinstance(d, dict):
+        return {k: ("***(已自动带上)" if k == "csrf" else _mask_csrf(v)) for k, v in d.items()}
+    if isinstance(d, list):
+        return [_mask_csrf(x) for x in d]
+    return d
+
+
+def _write(c: BiliClient, a, method, url, params=None, body=None, form=None, note=""):
+    """写操作统一出口：默认只做 dry-run（打印将要发送的请求），加 --yes 才真的提交。"""
+    plan = compact({"method": method, "url": url, "params": _mask_csrf(params),
+                    "json": _mask_csrf(body), "form": _mask_csrf(form), "note": note})
+    if not getattr(a, "yes", False):
+        plan["dry_run"] = True
+        plan["hint"] = "参数确认无误后加 --yes 才会真正发送；写操作不可撤销"
+        return plan
+    if body is not None:
+        resp = c.request(method, url, params=params, json_body=body)
+    elif form is not None:
+        resp = c.request(method, url, params=params, data=form,
+                         headers={"Content-Type": "application/x-www-form-urlencoded"})
+    else:
+        resp = c.request(method, url, params=params)
+    out = {"ok": True, "method": method, "url": url}
+    if isinstance(resp, dict):
+        out["data"] = resp.get("data")
+    return out
+
+
+def cmd_creator_stat(c: BiliClient, a) -> dict:
+    """创作中心首页：累计与最近一天增量（播放/粉丝/点赞/收藏/投币/评论/弹幕/分享/充电）。"""
+    _need_csrf(c)
+    raw = c.get_json(f"{MEMBER}/x/web/index/stat", raw_response=True).get("data")
+    if not raw:
+        # 实测新号（Lv0、无稿件）该接口返回 data:null，不是报错
+        return {"ok": True, "empty": True, "note": "该账号创作中心暂无数据（接口返回 data:null，通常是新号/未投稿）"}
+    d = raw or {}
+    totals = {"play": d.get("total_click"), "fans": d.get("total_fans"), "like": d.get("total_like"),
+              "favorite": d.get("total_fav"), "coin": d.get("total_coin"), "reply": d.get("total_reply"),
+              "danmaku": d.get("total_dm"), "share": d.get("total_share"), "charge": d.get("total_elec")}
+    delta = {"play": d.get("incr_click"), "fans": d.get("incr_fans"), "like": d.get("inc_like"),
+             "favorite": d.get("inc_fav"), "coin": d.get("inc_coin"), "reply": d.get("incr_reply"),
+             "danmaku": d.get("incr_dm"), "share": d.get("inc_share"), "charge": d.get("inc_elec")}
+    return compact({"totals": compact(totals), "delta_1d": compact(delta)})
+
+
+def _trend_list(data) -> list:
+    """把 {date_key, total_inc} 列表转成可读日期（接口第 0 项是 1 天前）。"""
+    items = []
+    for row in data or []:
+        if isinstance(row, dict):
+            items.append({"date": ts_str(row.get("date_key")), "inc": row.get("total_inc")})
+    return items
+
+
+def cmd_creator_trend(c: BiliClient, a) -> dict:
+    """近 30 天视频数据增量趋势：type 1 播放 2 弹幕 3 评论 4 分享 5 投币 6 收藏 7 充电 8 点赞。"""
+    _need_csrf(c)
+    if a.type not in TREND_TYPES:
+        raise BiliError(-400, f"type 只能是 1-8（{TREND_TYPES}）")
+    d = c.get_json(f"{MEMBER}/x/web/data/pandect", {"type": a.type}, raw_response=True).get("data")
+    items = _trend_list(d)
+    total = sum(x["inc"] or 0 for x in items)
+    return compact({"type": a.type, "type_name": TREND_TYPES[a.type], "days": len(items),
+                    "sum_30d": total, "trend": items})
+
+
+def cmd_creator_article_trend(c: BiliClient, a) -> dict:
+    """近 30 天专栏增量趋势（文章播放/点赞等，同样走 type 码）。"""
+    _need_csrf(c)
+    d = c.get_json(f"{MEMBER}/x/web/data/article/thirty", {"type": a.type}, raw_response=True).get("data")
+    items = _trend_list(d)
+    return compact({"type": a.type, "type_name": TREND_TYPES.get(a.type), "days": len(items),
+                    "sum_30d": sum(x["inc"] or 0 for x in items), "trend": items})
+
+
+def cmd_creator_article_stat(c: BiliClient, a) -> dict:
+    """专栏整体状态数据。"""
+    _need_csrf(c)
+    return compact(c.get_json(f"{MEMBER}/x/web/data/article", raw_response=True).get("data") or {})
+
+
+def cmd_creator_compare(c: BiliClient, a) -> dict:
+    """单稿数据对比（看某条稿件一段时间内的表现），t 为时间戳、size 默认 5。"""
+    _need_csrf(c)
+    params = dict(vid_param(a.id))
+    if a.t:
+        params["t"] = a.t
+    if a.size:
+        params["size"] = a.size
+    d = c.get_json(f"{MEMBER}/x/web/data/archive_diagnose/compare", params, raw_response=True).get("data") or {}
+    rows = []
+    for it in d.get("list") or []:
+        st = it.get("stat") or {}
+        rows.append(compact({"aid": it.get("aid"), "bvid": it.get("bvid"), "title": it.get("title"),
+                             "pubtime": ts_str(it.get("pubtime")), "duration": it.get("duration"),
+                             "play": st.get("play"), "like": st.get("like"), "comment": st.get("comment"),
+                             "fav": st.get("fav"), "coin": st.get("coin"), "share": st.get("share"),
+                             "full_play_ratio": st.get("full_play_ratio"),
+                             "tm_rate": st.get("tm_rate"), "interact_rate": st.get("interact_rate")}))
+    return compact({"id": a.id, "count": len(rows), "archives": rows,
+                    "note": None if rows else "该账号下没有这条稿件（或数据尚未生成），对比需要是自己的稿件"})
+
+
+def cmd_creator_playsource(c: BiliClient, a) -> dict:
+    """播放来源占比：推荐流/搜索/动态/相关推荐/个人主页等各占多少。"""
+    _need_csrf(c)
+    d = c.get_json(f"{MEMBER}/x/web/data/playsource", raw_response=True).get("data")
+    if not d:
+        return {"sources": None,
+                "note": "该接口当前返回空（data=null）。实测无 type 或带 type 均为空，疑未开放或该账号无来源明细"}
+    return compact({"sources": d})
+
+
+def _top_provinces(d: dict, n: int = 10) -> list:
+    """按人数取前 n 个省份，其余合并为“其他”。"""
+    if not isinstance(d, dict):
+        return []
+    items = sorted(((k, v) for k, v in d.items() if isinstance(v, (int, float))), key=lambda x: -x[1])
+    out = [{"area": k, "count": v} for k, v in items[:n]]
+    rest = sum(v for _, v in items[n:])
+    if rest:
+        out.append({"area": "其他", "count": rest})
+    return out
+
+
+def cmd_creator_dist(c: BiliClient, a) -> dict:
+    """播放分布：粉丝 vs 路人，以及观众地域/性别/年龄/平台分布（原 viewer_area/viewer_base）。"""
+    _need_csrf(c)
+    d = c.get_json(f"{MEMBER}/x/web/data/base", raw_response=True).get("data") or {}
+    area = d.get("viewer_area") or {}
+    base = d.get("viewer_base") or {}
+    return compact({"update": d.get("period") or {},
+                    "viewer_area_top": {"fan": _top_provinces(area.get("fan")),
+                                        "not_fan": _top_provinces(area.get("not_fan"))},
+                    "viewer_base": compact({"fan": base.get("fan"), "not_fan": base.get("not_fan")}),
+                    "note": "viewer_base 的 age_one~four 为四个年龄段，plat_* 为播放端分布"})
+
+
+def cmd_creator_survey(c: BiliClient, a) -> dict:
+    """稿件操作来源占比（点赞/投币/收藏/分享/评论分别来自哪些入口）。"""
+    _need_csrf(c)
+    if a.type not in TREND_TYPES:
+        raise BiliError(-400, f"type 只能是 1-8（{TREND_TYPES}）")
+    d = c.get_json(f"{MEMBER}/x/web/data/survey", {"type": a.type}, raw_response=True).get("data") or {}
+    return compact({"type": a.type, "type_name": TREND_TYPES[a.type], "survey": d})
+
+
+def cmd_creator_rating(c: BiliClient, a) -> dict:
+    """电磁力：等级/分数/信用分。每周日下午刷新。"""
+    _need_csrf(c)
+    d = c.get_json(f"{STUDIO}/v3/rating/info", raw_response=True).get("data") or {}
+    return compact({"mid": d.get("mid"), "level": d.get("level"), "score": d.get("score"),
+                    "credit": d.get("credit"), "update": ts_str(d.get("update_date")),
+                    "note": "若全为 0，通常表示该账号未开通电磁力"})
+
+
+def cmd_creator_rating_history(c: BiliClient, a) -> dict:
+    """电磁力近 8 周历史：type 1 创作力 2 影响力 3 信用分。"""
+    _need_csrf(c)
+    if a.type not in RATING_TYPES:
+        raise BiliError(-400, f"type 只能是 1/2/3（{RATING_TYPES}）")
+    try:
+        d = c.get_json(f"{STUDIO}/rating/history", {"type": a.type}, raw_response=True).get("data") or {}
+    except BiliError as e:
+        # 实测 2026-11 该接口路径已 404（两条备选路径也 404），上游文档未跟进，先如实返回
+        if str(e.code) == "404" or e.code == 404:
+            return {"ok": False, "type": a.type, "type_name": RATING_TYPES[a.type], "code": 404,
+                    "note": "电磁力历史接口已下线（/studio/up-rating/rating/history 返回 404），当前只能用 creator-rating 看当期分数"}
+        raise
+    dates = d.get("date") or []
+    scores = d.get("score") or []
+    return compact({"type": a.type, "type_name": RATING_TYPES[a.type],
+                    "history": [{"date": x, "score": scores[i] if i < len(scores) else None}
+                                for i, x in enumerate(dates)]})
+
+
+def cmd_creator_archives(c: BiliClient, a) -> dict:
+    """创作中心的稿件列表（含审核状态、分区）。官方注明该接口字段大多为空，看稿件详情用 video。"""
+    _need_csrf(c)
+    raw = c.get_json(f"{MEMBER}/x2/creative/web/archives/sp", {"pn": a.pn, "ps": a.ps},
+                     raw_response=True).get("data") or {}
+    rows = []
+    for it in raw.get("arc_audits") or []:
+        arc = it.get("Archive") or {}
+        st = it.get("stat") or {}
+        row = compact({"aid": arc.get("aid"), "bvid": arc.get("bvid"), "title": arc.get("title"),
+                       "state": arc.get("state"), "state_desc": arc.get("state_desc"),
+                       "duration": arc.get("duration"), "typename": it.get("typename"),
+                       "play": st.get("play"), "like": st.get("like"), "review": st.get("review")})
+        if arc.get("ptime"):
+            row["ptime"] = ts_str(arc.get("ptime"))
+        rows.append(row)
+    return compact({"page": compact(raw.get("page") or {}), "count": len(rows), "archives": rows,
+                    "note": "该接口官方注明多数字段为空（ptime/ctime 常为 0），发布时间请用 video 命令或 creator-archive 查"})
+
+
+def cmd_creator_archive(c: BiliClient, a) -> dict:
+    """单个稿件的视频基础信息（创作中心视角，含转码/审核状态）。"""
+    _need_csrf(c)
+    d = c.get_json(f"{MEMBER}/x/web/archive/videos", {"aid": a.aid}, raw_response=True).get("data") or {}
+    return compact({"aid": a.aid, "data": d})
+
+
+def cmd_creator_seasons(c: BiliClient, a) -> dict:
+    """合集列表（含小节、小节里的视频 id）。注意：pn/ps 必传，缺了接口直接 -400。"""
+    _need_csrf(c)
+    params = {"pn": a.pn, "ps": a.ps}
+    d = c.get_json(f"{MEMBER}/x2/creative/web/seasons", params, raw_response=True).get("data") or {}
+    rows = []
+    for s in d.get("seasons") or []:
+        sea = s.get("season") or {}
+        stat = s.get("seasonStat") or {}
+        sections = []
+        for sec in (s.get("sections") or {}).get("sections") or []:
+            sections.append(compact({"section_id": sec.get("id"), "title": sec.get("title"),
+                                     "episodes": sec.get("epCount")}))
+        eps = []
+        for e in s.get("part_episodes") or []:
+            eps.append(compact({"id": e.get("id"), "bvid": e.get("bvid"), "title": e.get("title"),
+                                "section_id": e.get("sectionId"), "order": e.get("order")}))
+        rows.append(compact({"season_id": sea.get("id"), "title": sea.get("title"), "desc": sea.get("desc"),
+                             "cover": sea.get("cover"), "view": stat.get("view"), "ep_num": stat.get("vt"),
+                             "sections": sections, "loose_episodes": eps}))
+    return compact({"total": d.get("total"), "count": len(rows), "seasons": rows})
+
+
+def cmd_creator_section(c: BiliClient, a) -> dict:
+    """某个小节下的视频明细。注意：参数 id 是小节 ID（不是合集 ID），section 字段恒空。"""
+    _need_csrf(c)
+    sec_id = getattr(a, "section_id", None) or a.season_id
+    d = c.get_json(f"{MEMBER}/x2/creative/web/season/section", {"id": sec_id},
+                   raw_response=True).get("data") or {}
+    sec = d.get("section") or {}
+    eps = []
+    for e in d.get("episodes") or []:
+        eps.append(compact({"id": e.get("id"), "aid": e.get("aid"), "bvid": e.get("bvid"),
+                            "title": e.get("title"), "video_title": e.get("videoTitle"),
+                            "order": e.get("order"), "state": e.get("archiveState"),
+                            "aid_owner": e.get("aid_owner")}))
+    return compact({"section_id": sec_id, "section_title": sec.get("title"),
+                    "count": len(eps), "episodes": eps,
+                    "note": "接口参数 id 实际是小节 ID（文档写“合集 ID”会误导）；section 字段为空，只能读 episodes"})
+
+
+def cmd_creator_season_aid(c: BiliClient, a) -> dict:
+    """用 aid（或 bvid）反查它属于哪个合集/小节。"""
+    _need_csrf(c)
+    aid = a.aid
+    if isinstance(aid, str) and not aid.isdigit():
+        aid = c.view(aid).get("aid")
+    d = c.get_json(f"{MEMBER}/x2/creative/web/season/aid", {"id": aid}, raw_response=True).get("data") or {}
+    return compact({"aid": aid, "season_id": d.get("id"), "title": d.get("title"),
+                    "cover": d.get("cover"), "desc": d.get("desc")})
+
+
+def cmd_creator_templates(c: BiliClient, a) -> dict:
+    """上传模板列表（投稿时可复用上一次的分区/标签/简介）。"""
+    _need_csrf(c)
+    d = c.get_json(f"{MEMBER}/x/vupre/web/tpls", raw_response=True).get("data")
+    if not d:
+        return {"templates": None, "note": "该账号暂无上传模板（data 为空数组）"}
+    return compact({"templates": d})
+
+
+def cmd_creator_topics(c: BiliClient, a) -> dict:
+    """话题搜索（投稿时挂话题用）。"""
+    _need_csrf(c)
+    d = c.get_json(f"{MEMBER}/x/vupre/web/topic/search", {"keywords": a.kw, "page_size": a.size},
+                   raw_response=True).get("data")
+    return compact({"keyword": a.kw, "topics": d})
+
+
+def cmd_creator_topic_types(c: BiliClient, a) -> dict:
+    """查询可挂的话题分类。实测该接口恒返回 20003 数据服务异常，封装但标注不可用。"""
+    _need_csrf(c)
+    try:
+        d = c.get_json(f"{MEMBER}/x/vupre/web/topic/type", {"pn": 1, "ps": 30, "type_id": a.type_id},
+                       raw_response=True).get("data")
+        return compact({"topic_types": d})
+    except BiliError as e:
+        if e.code in (20003, "20003"):
+            return {"topic_types": None, "ok": False, "code": 20003,
+                    "note": "该接口服务端恒报“数据服务异常”（20003），上游文档仍在，但当前不可用"}
+        raise
+
+
+def cmd_creator_tag_check(c: BiliClient, a) -> dict:
+    """标签可用性检查（投稿前看标签是否被禁/是否存在）。"""
+    _need_csrf(c)
+    d = c.get_json(f"{MEMBER}/x/vupre/web/topic/tag/check", {"tag": a.tag},
+                   raw_response=True).get("data")
+    return compact({"tag": a.tag, "result": d})
+
+
+def cmd_creator_desc_format(c: BiliClient, a) -> dict:
+    """简介格式化信息（含简介长度上限、@ 相关规则），投稿前查一次。"""
+    _need_csrf(c)
+    d = c.get_json(f"{MEMBER}/x/vupre/web/archive/desc/format",
+                   {"typeid": a.tid, "copyright": a.copyright}, raw_response=True).get("data")
+    if isinstance(d, dict) and isinstance(d.get("components"), str):
+        try:  # components 是 JSON 字符串，解出来更好读
+            d["components"] = json.loads(d["components"])
+        except Exception:
+            pass
+    return compact({"tid": a.tid, "copyright": a.copyright, "desc_info": d})
+
+
+def cmd_creator_tids(c: BiliClient, a) -> dict:
+    """新版分区 ID 列表（投稿 payload 里的 human_type2 用它）。"""
+    _need_csrf(c)
+    d = c.get_json(f"{MEMBER}/x/vupre/web/archive/human/type2/list", raw_response=True).get("data")
+    return compact({"tids": d})
+
+
+# ---- 以下为写操作：默认 dry-run，必须显式加 --yes 才会真的发送
+
+def cmd_creator_season_create(c: BiliClient, a) -> dict:
+    """创建合集（POST season/add，表单）。"""
+    csrf = _need_csrf(c)
+    form = compact({"title": a.title, "desc": a.desc, "cover": a.cover, "csrf": csrf})
+    return _write(c, a, "POST", f"{MEMBER}/x2/creative/web/season/add", form=form,
+                  note="合集创建不可撤销，标题/封面确认好再提交")
+
+
+def cmd_creator_season_edit(c: BiliClient, a) -> dict:
+    """编辑合集信息（POST season/edit，正文是 {season:{...}, sorts:[]}）。"""
+    csrf = _need_csrf(c)
+    season = compact({"id": a.season_id, "title": a.title, "desc": a.desc, "cover": a.cover})
+    body = {"season": season, "sorts": []}
+    return _write(c, a, "POST", f"{MEMBER}/x2/creative/web/season/edit", params={"csrf": csrf}, body=body)
+
+
+def cmd_creator_season_del(c: BiliClient, a) -> dict:
+    """删除合集（不可恢复）。"""
+    csrf = _need_csrf(c)
+    return _write(c, a, "POST", f"{MEMBER}/x2/creative/web/season/del",
+                  form={"id": a.season_id, "csrf": csrf}, note="删合集不可恢复，里面的稿件会散出来")
+
+
+def _season_of_section(c: BiliClient, section_id: int, season_id=None) -> int:
+    """小节改名要带 seasonId：没给就翻合集列表找（最多翻 3 页）。"""
+    if season_id:
+        return season_id
+    for pn in (1, 2, 3):
+        d = c.get_json(f"{MEMBER}/x2/creative/web/seasons", {"pn": pn, "ps": 50},
+                       raw_response=True).get("data") or {}
+        for s in d.get("seasons") or []:
+            sea = s.get("season") or {}
+            for sec in (s.get("sections") or {}).get("sections") or []:
+                if sec.get("id") == section_id:
+                    return sea.get("id")
+    return None
+
+
+def cmd_creator_section_edit(c: BiliClient, a) -> dict:
+    """编辑合集小节（POST season/section/edit，正文是 {section:{id,seasonId,title,type:1}, sorts:[]}）。"""
+    csrf = _need_csrf(c)
+    season_id = _season_of_section(c, a.section_id, getattr(a, "season_id", None))
+    if not season_id:
+        raise BiliError(-400, f"找不到 section {a.section_id} 所属的合集，请用 --season-id 指定")
+    body = {"section": {"id": a.section_id, "seasonId": season_id, "title": a.title, "type": 1},
+            "sorts": []}
+    return _write(c, a, "POST", f"{MEMBER}/x2/creative/web/season/section/edit",
+                  params={"csrf": csrf}, body=body)
+
+
+def cmd_creator_episodes_add(c: BiliClient, a) -> dict:
+    """把一个稿件加进指定小节（正文 {sectionId, episodes:[{title,aid,cid,charging_pay}]}）。"""
+    csrf = _need_csrf(c)
+    k, v = bvid_or_aid(a.aid)
+    if k == "aid":
+        aid = v
+        info = c.view(a.aid)
+    else:
+        info = c.view(a.aid)
+        aid = info.get("aid")
+    cid = getattr(a, "cid", None) or ((info.get("pages") or [{}])[0].get("cid"))
+    if not cid:
+        raise BiliError(-404, "拿不到 cid，无法把稿件加进小节")
+    body = {"sectionId": a.section_id,
+            "episodes": [{"title": a.title, "aid": aid, "cid": cid, "charging_pay": 0}]}
+    return _write(c, a, "POST", f"{MEMBER}/x2/creative/web/season/section/episodes/add",
+                  params={"csrf": csrf}, body=body)
+
+
+def cmd_creator_season_switch(c: BiliClient, a) -> dict:
+    """把稿件挂到合集/小节，或不给 season_id 表示从合集移除。"""
+    csrf = _need_csrf(c)
+    k, v = bvid_or_aid(a.aid)
+    aid = v if k == "aid" else c.view(a.aid).get("aid")
+    # season_id / section_id 传 null 才是"移除"，所以这里不能走 compact（会丢掉 None）
+    body = {"aid": aid, "season_id": a.season_id, "section_id": a.section_id, "title": a.title}
+    return _write(c, a, "POST", f"{MEMBER}/x2/creative/web/season/switch",
+                  params={"csrf": csrf}, body=body,
+                  note="season_id 传空表示把它从合集里移除")
+
+
+def cmd_creator_del_dynamic(c: BiliClient, a) -> dict:
+    """删除自己的一条动态（不可恢复）。"""
+    csrf = _need_csrf(c)
+    return _write(c, a, "POST", "https://api.bilibili.com/x/dynamic/feed/operate/remove",
+                  params={"csrf": csrf}, body={"dyn_id_str": str(a.dyn_id)},
+                  note="删除动态不可恢复")
+
+
+def cmd_creator_del_article(c: BiliClient, a) -> dict:
+    """删除自己的一篇专栏（不可恢复）。"""
+    csrf = _need_csrf(c)
+    return _write(c, a, "POST", f"{MEMBER}/x/web/article/delete",
+                  form={"aid": a.cvid, "csrf": csrf}, note="删除专栏不可恢复")
+
+
+def cmd_creator_cover(c: BiliClient, a) -> dict:
+    """上传封面：把图片 base64 后作为表单字段 cover 提交，返回可直接填进投稿 payload 的 cover URL。"""
+    csrf = _need_csrf(c)
+    if not os.path.exists(a.image):
+        raise BiliError(-404, f"图片不存在：{a.image}")
+    if not a.yes:
+        return {"dry_run": True, "method": "POST", "url": f"{MEMBER}/x/vu/web/cover/up",
+                "form": {"csrf": "***(已自动带上)", "cover": "***(base64 图片)"},
+                "hint": "确认后加 --yes 上传"}
+    with open(a.image, "rb") as f:
+        data = f.read()
+    ext = os.path.splitext(a.image)[1].lower()
+    mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+            ".webp": "image/webp", ".gif": "image/gif"}.get(ext, "image/jpeg")
+    # 实测必须带 data URI 前缀；纯 base64 会 -400（2026-11 验证）
+    cover_val = f"data:{mime};base64," + base64.b64encode(data).decode()
+    ts = str(int(time.time() * 1000))
+    r = c.request("POST", f"{MEMBER}/x/vu/web/cover/up", params={"ts": ts},
+                  data={"csrf": csrf, "cover": cover_val},
+                  headers={"Content-Type": "application/x-www-form-urlencoded"})
+    d = r.get("data") or {}
+    return compact({"ok": True, "cover": d.get("url")})
+
+
+def cmd_creator_post(c: BiliClient, a) -> dict:
+    """任意创作中心写接口的透传口（文档里 38 个接口里没单独封装的都走这里）。"""
+    csrf = _need_csrf(c)
+    params = {}
+    for kv in a.param or []:
+        if "=" not in kv:
+            raise SystemExit(f"--param 需要 k=v：{kv}")
+        k, v = kv.split("=", 1)
+        params[k] = v
+    params["csrf"] = csrf
+    body = None
+    if a.json:
+        # 正文既可以直接给 JSON 字符串，也可以 @文件路径（长 payload 建议走文件）
+        if a.json.startswith("@"):
+            with open(a.json[1:], encoding="utf-8") as f:
+                body = json.load(f)
+        else:
+            body = json.loads(a.json)
+    form = None
+    if a.form:
+        form = {}
+        for kv in a.form:
+            k, v = kv.split("=", 1)
+            form[k] = v
+        form["csrf"] = csrf
+    return _write(c, a, a.method.upper(), a.url, params=params, body=body, form=form)
+
+
+def cmd_creator_submit(c: BiliClient, a) -> dict:
+    """按官方 JSON 直接投递稿件（add/v3），正文从文件读，适合分P/复杂字段。"""
+    csrf = _need_csrf(c)
+    if not os.path.exists(a.json_file):
+        raise BiliError(-404, f"文件不存在：{a.json_file}")
+    with open(a.json_file, encoding="utf-8") as f:
+        body = json.load(f)
+    body.setdefault("csrf", csrf)
+    return _write(c, a, "POST", f"{MEMBER}/x/vu/web/add/v3",
+                  params={"ts": int(time.time() * 1000), "csrf": csrf}, body=body,
+                  note="投稿会占用一个稿件位，标题/分区/标签务必确认")
+
+
+def cmd_creator_edit(c: BiliClient, a) -> dict:
+    """编辑已有稿件（x/vu/web/edit），正文从文件读，字段必须与原稿一致否则会被打回。"""
+    csrf = _need_csrf(c)
+    if not os.path.exists(a.json_file):
+        raise BiliError(-404, f"文件不存在：{a.json_file}")
+    with open(a.json_file, encoding="utf-8") as f:
+        body = json.load(f)
+    body.setdefault("csrf", csrf)
+    return _write(c, a, "POST", f"{MEMBER}/x/vu/web/edit",
+                  params={"csrf": csrf}, body=body, note="改稿会覆盖原稿信息")
+
+
+def cmd_creator_upload(c: BiliClient, a) -> dict:
+    """完整投稿链路：可选传封面 → 预上传 → 上传元数据 → 分片 PUT → 结束上传 → add/v3 投递。
+
+    ⚠️ 该链路按官方文档实现，但**未做真实投稿验证**（会真发稿，属于不可逆写操作）。
+    加 --no-submit 只上传文件、不投递，可用来验证前 4 步。
+    """
+    csrf = _need_csrf(c)
+    if not os.path.exists(a.file):
+        raise BiliError(-404, f"文件不存在：{a.file}")
+    size = os.path.getsize(a.file)
+    name = os.path.basename(a.file)
+    if not a.yes:
+        return {"dry_run": True, "file": name, "size": size,
+                "url_chain": [f"{MEMBER}/preupload", "upos 元数据/分片/结束", f"{MEMBER}/x/vu/web/add/v3"],
+                "hint": "确认后加 --yes；不想直接投稿就再加 --no-submit"}
+    cover = a.cover_url
+    if a.cover:
+        cover_url = cmd_creator_cover(c, type("A", (), {**vars(a), "image": a.cover, "yes": True}))
+        cover = cover_url.get("cover") or cover
+    # 1) 预上传：拿到 endpoint / upos_uri / auth / biz_id / chunk_size
+    #    buvid 必须带上（buvid3），真实网页端也会带，否则部分账号会被判异常
+    try:
+        buvid3 = c.s.cookies.get("buvid3", domain=".bilibili.com") or ""
+    except Exception:
+        buvid3 = ""
+    pre_params = {"name": name, "r": "upos", "profile": "ugcfx/bup",
+                  "size": size, "ssl": 0, "version": "2.14.0.0",
+                  "build": "2140000", "webVersion": "2.13.0"}
+    if buvid3:
+        pre_params["buvid"] = buvid3
+    pre = c.get_json(f"{MEMBER}/preupload", pre_params, raw_response=True)
+    auth, endpoint = pre.get("auth"), pre.get("endpoint")
+    upos_uri, biz_id, chunk_size = pre.get("upos_uri"), pre.get("biz_id"), int(pre.get("chunk_size") or 0)
+    if not (auth and endpoint and upos_uri and biz_id and chunk_size):
+        raise BiliError(-500, f"预上传返回不完整：{pre}")
+    if getattr(a, "probe", False):
+        # 只验证第一段：preupload 是否给全 endpoint/upos_uri/auth/chunk_size，不传任何字节
+        return compact({"ok": True, "probe": True, "endpoint": endpoint, "upos_uri": upos_uri,
+                        "biz_id": biz_id, "chunk_size": chunk_size, "size": size,
+                        "note": "已拿到预上传参数，未上传任何分片"})
+    base = "https:" + endpoint + "/" + str(upos_uri).replace("upos://", "")
+    upos_h = {"X-Upos-Auth": auth}
+    # 2) 上传元数据，拿 upload_id
+    meta = c.request("POST", base, params={"uploads": "", "output": "json", "profile": "ugcfx/bup",
+                                           "filesize": size, "partsize": chunk_size, "biz_id": biz_id},
+                     headers=upos_h)
+    upload_id = meta.get("upload_id")
+    if not upload_id:
+        raise BiliError(-500, f"上传元数据失败：{meta}")
+    # 3) 分片 PUT：partNumber 从 1 开始、chunk 从 0 开始，eTag 从响应头取
+    total_chunks = (size + chunk_size - 1) // chunk_size
+    parts, sent = [], 0
+    with open(a.file, "rb") as f:
+        for i in range(total_chunks):
+            blob = f.read(chunk_size)
+            r = c.request("PUT", base, params={"partNumber": i + 1, "uploadId": upload_id,
+                                               "chunk": i, "chunks": total_chunks,
+                                               "size": len(blob), "start": sent,
+                                               "end": sent + len(blob), "total": size},
+                          data=blob, headers={**upos_h, "Content-Type": "application/octet-stream"},
+                          raw=True, want_response=True)
+            etag = (r.headers.get("ETag") or "").strip('"')
+            if not etag:
+                raise BiliError(-500, "分片响应没有 ETag，无法结束上传（可用 --no-submit 复现排查）")
+            parts.append({"partNumber": i + 1, "eTag": etag})
+            sent += len(blob)
+            if c.verbose:
+                sys.stderr.write(f"[upload] {i + 1}/{total_chunks} {sent}/{size}\n")
+    # 4) 结束上传（文档正文写 POST，curl 示例是 PUT，这里按 upos 惯例用 PUT）
+    fin = c.request("PUT", base, params={"output": "json", "name": name, "profile": "ugcfx/bup",
+                                         "uploadId": upload_id, "biz_id": biz_id},
+                    json_body={"parts": parts}, headers=upos_h)
+    if fin.get("OK") != 1:
+        raise BiliError(-500, f"结束上传失败：{fin}")
+    if a.no_submit:
+        return compact({"ok": True, "uploaded": True, "biz_id": biz_id, "size": size,
+                        "cover": cover, "note": "已上传但未投递（--no-submit）"})
+    # 5) 投递稿件：filename 用不带后缀的上传文件名，cid 就是 biz_id
+    payload = compact({
+        "videos": [{"filename": os.path.splitext(name)[0], "title": a.title, "desc": "",
+                    "cid": int(biz_id)}],
+        "cover": cover, "cover43": "", "title": a.title, "copyright": a.copyright,
+        "tid": a.tid, "tag": a.tag, "desc_format_id": 9999, "desc": a.desc or "",
+        "recreate": -1, "dynamic": a.dynamic or "", "interactive": 0, "act_reserve_create": 0,
+        "no_disturbance": 1 if a.push_dynamic else 0, "no_reprint": 1,
+        "subtitle": {"open": 0, "lan": ""}, "dolby": 0, "lossless_music": 0,
+        "up_selection_reply": False, "up_close_reply": False, "up_close_danmu": False,
+        "web_os": 3, "csrf": csrf,
+    })
+    body = c.request("POST", f"{MEMBER}/x/vu/web/add/v3",
+                     params={"ts": int(time.time() * 1000), "csrf": csrf}, json_body=payload)
+    return compact({"ok": True, "uploaded": True, "biz_id": biz_id,
+                    "aid": (body.get("data") or {}).get("aid"),
+                    "bvid": (body.get("data") or {}).get("bvid"),
+                    "cover": cover})
+
+
+# ---------------------------------------------------------------- 登录态（导入 / 扫码）
+
+def _nav_info(c: BiliClient) -> dict:
+    """读 nav 接口拿当前登录态；没登录时接口会返回 -101，这里吞掉异常只报状态。"""
+    try:
+        d = c.get_json(f"{API}/x/web-interface/nav", raw_response=True).get("data") or {}
+    except BiliError as e:
+        if e.code != -101:
+            raise
+        return {"is_login": False}
+    vip = d.get("vipStatus") or d.get("vipType")
+    return compact({
+        "is_login": bool(d.get("isLogin")),
+        "mid": d.get("mid"), "uname": d.get("uname"),
+        "level": (d.get("level_info") or {}).get("current_level"),
+        "vip": bool(vip),
+    })
+
+
+def _render_qr(data: str, path: str) -> str | None:
+    """把登录链接画成二维码 PNG。优先 segno（纯 Python，无依赖），退回 qrcode+PIL。"""
+    try:
+        import segno
+        segno.make(data, error="m").save(path, scale=8, border=3)
+        return "segno"
+    except Exception:
+        pass
+    try:
+        import qrcode
+        qrcode.make(data).save(path)
+        return "qrcode"
+    except Exception:
+        return None
+
+
+def _poll_qr(c: BiliClient, key: str, timeout: int) -> dict:
+    """轮询扫码结果：0=成功 86101=未扫码 86090=已扫码待确认 86038=已过期。"""
+    deadline = time.time() + max(30, timeout)
+    last_code = None
+    while time.time() < deadline:
+        try:
+            body = c.get_json(QR_POLL, {"qrcode_key": key}, raw_response=True)
+        except BiliError as e:
+            return {"status": "error", "code": e.code, "message": e.message}
+        d = body.get("data") or {}
+        code = d.get("code")
+        if code == 0:
+            # 扫码成功后 Set-Cookie 已经进会话，挑 bilibili 域的写盘
+            ck = {x.name: x.value for x in c.s.cookies if "bilibili" in (x.domain or "")}
+            if not ck.get("SESSDATA"):
+                return {"status": "error", "message": "扫码成功但没拿到 SESSDATA，可稍后重试 login-qr"}
+            target = save_cookies(ck, DEFAULT_COOKIE_PATH)
+            return compact({"status": "success", "saved_to": target, "cookie_names": sorted(ck),
+                            **_nav_info(c)})
+        if code == 86038:
+            return {"status": "expired", "hint": "二维码已过期，重新执行 login-qr 生成新的"}
+        last_code = code
+        time.sleep(2)
+    return compact({"status": "timeout", "last_code": last_code,
+                    "hint": "仍未确认；确认后再用 --poll <qrcode_key> 查结果"})
+
+
+def cmd_login_import(c: BiliClient, a) -> dict:
+    """导入账号文件：PiliPlus 导出 JSON、浏览器 cookie JSON、cookies.txt、k=v 串都能吃。"""
+    path = a.path
+    if not os.path.exists(path):
+        raise BiliError(-404, f"文件不存在：{path}")
+    with open(path, encoding="utf-8") as f:
+        raw = f.read()
+    accounts = parse_accounts(raw)
+    if not accounts:
+        raise BiliError(-400, "没解析出 cookie：请确认是 PiliPlus/浏览器导出的登录态文件")
+    chosen = accounts[0]
+    if a.mid:
+        hit = [x for x in accounts if str(x["mid"]) == str(a.mid)]
+        if not hit:
+            raise BiliError(-400, f"文件里没有 mid={a.mid} 的账号；可选：{[x['mid'] for x in accounts]}")
+        chosen = hit[0]
+    ck = chosen["cookies"]
+    if not ck.get("SESSDATA"):
+        raise BiliError(-400, "缺少 SESSDATA，这不是有效的登录态")
+    target = save_cookies(ck, a.cookie_file or DEFAULT_COOKIE_PATH)
+    # 落盘后立刻用这份 cookie 验证一次，避免"看起来导入成功其实已过期"
+    c.s.cookies.clear()
+    c.apply_cookies(ck)
+    if not ck.get("buvid3"):
+        c._ensure_buvid()
+    return compact({
+        "saved_to": target,
+        "accounts_in_file": len(accounts),
+        "selected_mid": chosen["mid"],
+        "cookie_names": sorted(ck),
+        **_nav_info(c),
+    })
+
+
+def cmd_login_status(c: BiliClient, a) -> dict:
+    path = a.cookie_file or DEFAULT_COOKIE_PATH
+    return compact({**_nav_info(c), "cookie_file": path,
+                    "cookie_file_exists": os.path.exists(path),
+                    "cookie_count": len({x.name for x in c.s.cookies})})
+
+
+def cmd_login_clear(c: BiliClient, a) -> dict:
+    path = a.cookie_file or DEFAULT_COOKIE_PATH
+    removed = False
+    if os.path.exists(path):
+        os.remove(path)
+        removed = True
+    return {"removed": removed, "path": path}
+
+
+def cmd_login_qr(c: BiliClient, a) -> dict:
+    """扫码登录。两种用法：1) 不带 --poll 生成二维码；2) 带 --poll <key> 轮询扫码结果。"""
+    if a.poll:
+        return _poll_qr(c, a.poll, a.poll_timeout)
+    body = c.get_json(QR_GENERATE, raw_response=True)
+    d = body.get("data") or {}
+    url, key = d.get("url"), d.get("qrcode_key")
+    if not url or not key:
+        raise BiliError(-500, "二维码生成失败（接口未返回 url/qrcode_key）")
+    png = a.png or os.path.join(CACHE_DIR, "bili_login_qr.png")
+    os.makedirs(os.path.dirname(os.path.abspath(png)), exist_ok=True)
+    renderer = _render_qr(url, png)
+    out = compact({
+        "qrcode_key": key,
+        "login_url": url,
+        "qr_png": png if renderer else None,
+        "renderer": renderer,
+        "hint": "手机 B 站 App 扫码并确认；随后用 --poll <qrcode_key> 取结果"
+                + ("" if renderer else "；未装 segno/qrcode，二维码图片生成失败，可先 pip install segno"),
+    })
+    if a.wait:
+        out["login"] = _poll_qr(c, key, a.poll_timeout)
+    return out
+
+
+def cmd_raw(c: BiliClient, a) -> dict:
+    """透传任意接口：给文档里没封装成子命令的端点留的后门。"""
+    params = {}
+    for kv in a.param or []:
+        if "=" not in kv:
+            raise SystemExit(f"--param 需要 k=v 形式：{kv}")
+        k, v = kv.split("=", 1)
+        params[k] = v
+    body = c.get_json(a.url, params, wbi=a.wbi, raw_response=True)
+    return body if a.raw else {"code": body.get("code"), "data": body.get("data", body.get("result"))}
+
+
+# ---------------------------------------------------------------- CLI 装配
+
+def build_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--cookie", help="完整 Cookie 字符串（含 SESSDATA=buvid3 等）")
+    common.add_argument("--cookie-file", help="登录态文件：k=v 串 / PiliPlus 账号 JSON / cookies.txt 均可")
+    common.add_argument("--ua", default=DEFAULT_UA, help="User-Agent（不能含 curl/python 等敏感词）")
+    common.add_argument("--referer", default="https://www.bilibili.com/")
+    common.add_argument("--timeout", type=int, default=15)
+    common.add_argument("--delay", type=float, default=0.2, help="每次请求前的等待秒数，防连击")
+    common.add_argument("--pretty", action="store_true", help="缩进输出")
+    common.add_argument("--raw", action="store_true", help="附带接口原始 JSON（raw 字段）")
+    common.add_argument("-v", "--verbose", action="store_true", help="打印请求 URL 到 stderr")
+
+    p = argparse.ArgumentParser(description="B 站公开数据查询 CLI", parents=[common])
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def add(name, help_text, fn):
+        sp = sub.add_parser(name, help=help_text, parents=[common])
+        sp.set_defaults(fn=fn)
+        return sp
+
+    sp = add("video", "视频详情（wbi/view）", cmd_video)
+    sp.add_argument("id", help="bvid / avid / 视频链接")
+
+    sp = add("pages", "分P列表（player/pagelist，bvid→cid）", cmd_pages)
+    sp.add_argument("id")
+
+    sp = add("playurl", "播放地址（player/wbi/playurl）", cmd_playurl)
+    sp.add_argument("id")
+    sp.add_argument("--cid", type=int, help="指定分P的 cid，默认第 1P")
+    sp.add_argument("--qn", type=int, default=64, help="清晰度：16=360P 32=480P 64=720P 80=1080P 116=1080P60")
+    sp.add_argument("--fnval", type=int, default=4048, help="视频流格式：16=DASH 1=MP4 4048=DASH+全部特性")
+
+    sp = add("subtitle", "字幕文本（视频详情 subtitle.list + 字幕 JSON）", cmd_subtitle)
+    sp.add_argument("id")
+    sp.add_argument("--lang", default=None, help="语言过滤，如 zh-CN / ai-zh")
+
+    sp = add("tags", "视频 TAG（view/detail/tag）", cmd_tags)
+    sp.add_argument("id")
+
+    sp = add("related", "相关推荐（archive/related）", cmd_related)
+    sp.add_argument("id")
+    sp.add_argument("--limit", type=int, default=10)
+
+    sp = add("online", "同时在线人数（player/online/total）", cmd_online)
+    sp.add_argument("id")
+    sp.add_argument("--cid", type=int)
+
+    sp = add("comments", "评论区（v2/reply/wbi/main，游标翻页）", cmd_comments)
+    sp.add_argument("id", help="视频的 bvid/avid，或 --oid 指定的目标 id")
+    sp.add_argument("--type", type=int, default=1, help="评论区类型：1=视频 12=专栏 17=动态 …（见 references/fields.md）")
+    sp.add_argument("--oid", type=int, help="目标 id（非视频评论区用）")
+    sp.add_argument("--pn", type=int, default=1, help="第几页（游标顺序翻页，1 表示首页）")
+    sp.add_argument("--ps", type=int, default=20, help="保留参数（懒加载接口每页固定 20 条）")
+    sp.add_argument("--sort", type=int, default=1, help="0=按时间 1=按热度")
+    sp.add_argument("--mode", type=int, help="直接指定 mode：2=按时间 3=按热度")
+    sp.add_argument("--hot", type=int, default=3, help="返回几条置顶/热门评论")
+
+    sp = add("search", "分类搜索（wbi/search/type）", cmd_search)
+    sp.add_argument("keyword")
+    sp.add_argument("--type", default="video",
+                    help="video/media_bangumi/media_ft/live/live_room/live_user/article/topic/bili_user/photo")
+    sp.add_argument("--page", type=int, default=1)
+    sp.add_argument("--order", default=None, help="totalrank/click/pubdate/dm/stow 等，见文档")
+
+    sp = add("search-all", "综合搜索（wbi/search/all/v2）", cmd_search_all)
+    sp.add_argument("keyword")
+    sp.add_argument("--limit", type=int, default=3, help="每个分区返回几条")
+
+    sp = add("hot-search", "热搜榜（wbi/search/square）", cmd_hot_search)
+    sp.add_argument("--limit", type=int, default=20, help="1-50")
+
+    sp = add("hot", "热门视频（web-interface/popular）", cmd_hot)
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=10)
+
+    sp = add("ranking", "排行榜（web-interface/ranking/v2）", cmd_ranking)
+    sp.add_argument("--rid", type=int, default=0, help="分区 tid，0=全站")
+    sp.add_argument("--type", default="all", help="all/rookie/origin")
+
+    sp = add("user", "用户空间信息（space/wbi/acc/info）", cmd_user)
+    sp.add_argument("mid", type=int)
+
+    sp = add("user-videos", "用户投稿（space/wbi/arc/search）", cmd_user_videos)
+    sp.add_argument("mid", type=int)
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=30)
+    sp.add_argument("--order", default="pubdate", help="pubdate/click/stow")
+    sp.add_argument("--keyword", default=None)
+
+    sp = add("user-stat", "粉丝/关注/播放总量（relation/stat + space/upstat）", cmd_user_stat)
+    sp.add_argument("mid", type=int)
+
+    sp = add("live", "直播间信息（live room/get_info + Master/info）", cmd_live)
+    sp.add_argument("room_id", type=int)
+
+    sp = add("bangumi", "番剧/影视详情（pgc/view/web/season）", cmd_bangumi)
+    g = sp.add_mutually_exclusive_group(required=True)
+    g.add_argument("--season-id", type=int, help="ssid")
+    g.add_argument("--ep-id", type=int, help="epid")
+
+    sp = add("dynamic", "用户动态（polymer feed/space，建议带 Cookie）", cmd_dynamic)
+    sp.add_argument("mid", type=int)
+    sp.add_argument("--offset", default=None)
+
+    sp = add("fav", "收藏夹内容（v3/fav/resource/list，需 Cookie）", cmd_fav)
+    sp.add_argument("media_id", type=int)
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=20, help="1-20")
+
+    sp = add("article", "专栏文章（article/view）", cmd_article)
+    sp.add_argument("id", type=int, help="cvid 数字部分")
+    sp.add_argument("--content", action="store_true", help="同时返回去标签的正文文本")
+
+    sp = add("audio", "音频歌曲信息（music-service-c/web/song/info，需 Cookie）", cmd_audio)
+    sp.add_argument("sid", type=int, help="auid")
+
+    sp = add("danmaku", "弹幕（v1/dm/list.so，deflate XML）", cmd_danmaku)
+    sp.add_argument("id", nargs="?", help="bvid/avid；也可只用 --cid")
+    sp.add_argument("--cid", type=int)
+    sp.add_argument("--limit", type=int, default=0, help="只返回前 N 条（0=全部）")
+
+    # ---- 创作中心：只读
+    sp = add("creator-stat", "创作中心首页：累计数据 + 昨日增量", cmd_creator_stat)
+
+    sp = add("creator-trend", "近 30 天视频数据增量趋势", cmd_creator_trend)
+    sp.add_argument("--type", type=int, default=1, help="1播放 2弹幕 3评论 4分享 5投币 6收藏 7充电 8点赞")
+
+    sp = add("creator-article-trend", "近 30 天专栏增量趋势", cmd_creator_article_trend)
+    sp.add_argument("--type", type=int, default=1)
+
+    sp = add("creator-article-stat", "专栏整体状态数据", cmd_creator_article_stat)
+
+    sp = add("creator-compare", "单稿数据对比（archive_diagnose/compare）", cmd_creator_compare)
+    sp.add_argument("id", help="bvid/avid")
+    sp.add_argument("--t", type=int, help="基准时间戳")
+    sp.add_argument("--size", type=int, default=5)
+
+    sp = add("creator-playsource", "播放来源占比（推荐流/搜索/动态…）", cmd_creator_playsource)
+    sp = add("creator-dist", "播放分布：粉丝 vs 路人", cmd_creator_dist)
+
+    sp = add("creator-survey", "稿件操作来源占比（点赞/投币/收藏…）", cmd_creator_survey)
+    sp.add_argument("--type", type=int, default=1)
+
+    sp = add("creator-rating", "电磁力等级/分数/信用分", cmd_creator_rating)
+    sp = add("creator-rating-history", "电磁力近 8 周历史", cmd_creator_rating_history)
+    sp.add_argument("--type", type=int, default=1, help="1创作力 2影响力 3信用分")
+
+    sp = add("creator-archives", "创作中心稿件列表（含审核状态）", cmd_creator_archives)
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=20)
+
+    sp = add("creator-archive", "单个稿件的创作中心基础信息", cmd_creator_archive)
+    sp.add_argument("aid", type=int)
+
+    sp = add("creator-seasons", "合集列表（含小节）", cmd_creator_seasons)
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=50)
+
+    sp = add("creator-section", "某小节下的视频明细", cmd_creator_section)
+    sp.add_argument("--section-id", type=int, dest="section_id", default=None)
+    sp.add_argument("--season-id", type=int, default=None,
+                    help="兼容旧写法；接口参数其实是小节 ID，优先用 --section-id")
+
+    sp = add("creator-season-aid", "用 aid/bvid 反查它属于哪个合集", cmd_creator_season_aid)
+    sp.add_argument("aid", help="avid 或 bvid")
+
+    sp = add("creator-templates", "上传模板列表", cmd_creator_templates)
+    sp = add("creator-topics", "话题搜索（投稿挂话题用）", cmd_creator_topics)
+    sp.add_argument("--kw", required=True)
+    sp.add_argument("--size", type=int, default=10)
+    sp = add("creator-topic-types", "话题分类列表", cmd_creator_topic_types)
+    sp.add_argument("--type-id", type=int)
+    sp = add("creator-tag-check", "标签可用性检查", cmd_creator_tag_check)
+    sp.add_argument("tag")
+    sp = add("creator-desc-format", "简介规则信息（长度/@ 规则）", cmd_creator_desc_format)
+    sp.add_argument("--tid", type=int, default=122)
+    sp.add_argument("--copyright", type=int, default=1)
+    sp = add("creator-tids", "新版分区 ID 列表", cmd_creator_tids)
+
+    # ---- 创作中心：写操作（默认 dry-run，加 --yes 才发送）
+    sp = add("creator-season-create", "创建合集（不可撤销）", cmd_creator_season_create)
+    sp.add_argument("--title", required=True)
+    sp.add_argument("--desc", default=None)
+    sp.add_argument("--cover", default=None, help="封面 URL，先用 creator-cover 上传")
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("creator-season-edit", "编辑合集信息", cmd_creator_season_edit)
+    sp.add_argument("--season-id", type=int, required=True)
+    sp.add_argument("--title", required=True)
+    sp.add_argument("--desc", default=None)
+    sp.add_argument("--cover", default=None)
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("creator-season-del", "删除合集（不可恢复）", cmd_creator_season_del)
+    sp.add_argument("--season-id", type=int, required=True)
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("creator-section-edit", "编辑合集小节标题", cmd_creator_section_edit)
+    sp.add_argument("--section-id", type=int, required=True)
+    sp.add_argument("--season-id", type=int, default=None, help="不给则自动从合集列表反查")
+    sp.add_argument("--title", required=True)
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("creator-episodes-add", "把稿件加进指定小节", cmd_creator_episodes_add)
+    sp.add_argument("--section-id", type=int, required=True)
+    sp.add_argument("--aid", required=True, help="bvid/avid")
+    sp.add_argument("--cid", type=int, default=None, help="不给则自动从分P列表取")
+    sp.add_argument("--title", required=True)
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("creator-season-switch", "把稿件挂到合集/小节（不给 season-id 表示移除）", cmd_creator_season_switch)
+    sp.add_argument("--aid", required=True, help="bvid/avid")
+    sp.add_argument("--season-id", type=int, default=None)
+    sp.add_argument("--section-id", type=int, default=None)
+    sp.add_argument("--title", default="")
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("creator-del-dynamic", "删除自己的一条动态（不可恢复）", cmd_creator_del_dynamic)
+    sp.add_argument("dyn_id", help="动态 id（dyn_id_str）")
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("creator-del-article", "删除自己的一篇专栏（不可恢复）", cmd_creator_del_article)
+    sp.add_argument("cvid", type=int)
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("creator-cover", "上传封面，返回 cover URL", cmd_creator_cover)
+    sp.add_argument("image", help="本地图片路径（jpg/png）")
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("creator-post", "创作中心任意写接口透传（自动带 csrf）", cmd_creator_post)
+    sp.add_argument("url")
+    sp.add_argument("--method", default="POST")
+    sp.add_argument("--param", action="append", help="URL 参数 k=v，可重复")
+    sp.add_argument("--json", help="JSON 正文（字符串或 @文件路径）")
+    sp.add_argument("--form", action="append", help="表单字段 k=v，可重复")
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("creator-submit", "按官方 JSON 投递稿件（add/v3）", cmd_creator_submit)
+    sp.add_argument("json_file")
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("creator-edit", "编辑已有稿件（x/vu/web/edit）", cmd_creator_edit)
+    sp.add_argument("json_file")
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("creator-upload", "完整投稿链路：预上传→分片→结束→投递", cmd_creator_upload)
+    sp.add_argument("file", help="本地视频文件")
+    sp.add_argument("--title", required=True, help="稿件标题（≤80 字）")
+    sp.add_argument("--tid", type=int, default=122, help="分区 ID（用 creator-tids 查）")
+    sp.add_argument("--tag", required=True, help="标签，逗号分隔，最多 10 个")
+    sp.add_argument("--desc", default=None)
+    sp.add_argument("--dynamic", default=None, help="粉丝动态文案")
+    sp.add_argument("--copyright", type=int, default=1, help="1 自制 2 转载")
+    sp.add_argument("--cover", help="本地封面图（会先上传）")
+    sp.add_argument("--cover-url", help="已有封面 URL")
+    sp.add_argument("--push-dynamic", action="store_true", help="同步推送到动态")
+    sp.add_argument("--no-submit", action="store_true", help="只上传文件，不投递稿件")
+    sp.add_argument("--probe", action="store_true", help="只跑预上传（不传分片、不投递），验证线路参数")
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("login-import", "导入登录态（PiliPlus/浏览器 JSON、cookies.txt、k=v 串）", cmd_login_import)
+    sp.add_argument("path", help="账号导出文件路径")
+    sp.add_argument("--mid", help="文件里有多个账号时，按 mid 选一个")
+
+    sp = add("login-qr", "扫码登录（生成二维码 / 轮询结果）", cmd_login_qr)
+    sp.add_argument("--poll", help="轮询指定 qrcode_key 的扫码结果")
+    sp.add_argument("--wait", action="store_true", help="生成二维码后原地等待扫码（在终端直接跑时用）")
+    sp.add_argument("--poll-timeout", type=int, default=180, help="等待扫码确认的秒数")
+    sp.add_argument("--png", help="二维码图片输出路径")
+
+    sp = add("login-status", "查看当前登录态（nav）", cmd_login_status)
+    sp = add("login-clear", "删除本地保存的登录态文件", cmd_login_clear)
+
+    sp = add("raw", "任意接口透传（--wbi 可签名）", cmd_raw)
+    sp.add_argument("url")
+    sp.add_argument("--param", action="append", help="查询参数 k=v，可重复")
+    sp.add_argument("--wbi", action="store_true")
+
+    return p
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    if getattr(args, "id", None) is None and args.cmd == "danmaku" and not args.cid:
+        raise SystemExit("danmaku 需要 bvid/avid 或 --cid")
+    client = BiliClient(cookie=args.cookie, ua=args.ua, referer=args.referer,
+                        timeout=args.timeout, delay=args.delay,
+                        cookie_file=args.cookie_file, verbose=args.verbose)
+    try:
+        out = args.fn(client, args)
+    except BiliError as e:
+        payload = compact({"ok": False, "code": e.code, "message": e.message,
+                           "hint": CODE_HINT.get(e.code), "url": e.url})
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 2
+    except requests.RequestException as e:
+        print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False, indent=2))
+        return 3
+    print(json.dumps(out, ensure_ascii=False, indent=2 if args.pretty else None))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.exit(main())

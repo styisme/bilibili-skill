@@ -1,1 +1,114 @@
 # bilibili-skill
+
+非官方的 B 站（bilibili）命令行工具 + Agent Skill：一条命令查公开数据，也能读写自己的创作中心。
+
+> 与哔哩哔哩官方无关。所有接口来自网页端公开请求，账号操作风险自负，请遵守站点用户协议、控制请求频率，不要用于刷量、爬取隐私数据或任何违规用途。
+
+## 特性
+
+- **62 个子命令**：23 个公开数据 + 34 个创作中心（21 只读 / 13 写）+ 4 个登录态 + 1 个任意接口透传。
+- **零重依赖**：只依赖 `requests`；WBI 签名、`buvid3` 领取、Cookie 分层加载都内置，不用第三方签名库。
+- **多账号并存**：`--cookie-file` 同时决定读哪个账号、导入到哪个文件，互不覆盖。
+- **写操作安全模型**：所有写命令默认 dry-run，只打印 method / URL / 参数（csrf 打码），加 `--yes` 才真正发送。
+- **错误码翻译**：`-404 / -412 / -101 / -111 / 20082 / 20085 / 601 / 62003` 等直接给中文原因和处理建议。
+- **Agent 友好**：默认输出 UTF-8 JSON，`--pretty` 缩进、`--raw` 附原始响应，方便直接喂给模型。
+
+## 安装
+
+需要 Python 3.9+。
+
+```bash
+git clone https://github.com/styisme/bilibili-skill.git
+cd bilibili-skill
+pip install -r requirements.txt
+python -X utf8 scripts/bili.py --help
+```
+
+当作 Agent Skill 使用时，把目录放到 skills 根下并把文件夹名改成 `bilibili`（与 `SKILL.md` 的 `name` 一致），例如：
+
+```bash
+# Windows
+xcopy /E /I bilibili-skill "%LOCALAPPDATA%\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\bilibili"
+```
+
+`SKILL.md` 是给模型看的入口，`references/` 放端点表、字段说明、登录与创作中心的细节，`scripts/bili.py` 是唯一可执行文件。
+
+## 快速开始
+
+```bash
+# 1) 导入登录态（PiliPlus 导出 JSON / 浏览器 cookie JSON / cookies.txt 都认）
+python -X utf8 scripts/bili.py login-import "账号导出.json" --pretty
+python -X utf8 scripts/bili.py login-status          # 确认 is_login: true
+
+# 2) 公开数据，不需要登录
+python -X utf8 scripts/bili.py video BV1xx411c7mD
+python -X utf8 scripts/bili.py search "罗小黑战记" --type video
+python -X utf8 scripts/bili.py bangumi ss1733
+
+# 3) 自己的创作中心
+python -X utf8 scripts/bili.py creator-stat
+python -X utf8 scripts/bili.py creator-archives
+python -X utf8 scripts/bili.py creator-seasons --pretty
+
+# 4) 写操作：先看计划，再加 --yes 真发
+python -X utf8 scripts/bili.py creator-cover cover.jpg
+python -X utf8 scripts/bili.py creator-season-create --title "测试合集" --cover "<cover URL>"
+python -X utf8 scripts/bili.py creator-season-create --title "测试合集" --cover "<cover URL>" --yes
+```
+
+多账号：
+
+```bash
+python -X utf8 scripts/bili.py login-import "账号导出.json" --mid <uid> --cookie-file scripts/bili_cookie_second.txt
+python -X utf8 scripts/bili.py creator-stat --cookie-file scripts/bili_cookie_second.txt
+```
+
+## 命令分组
+
+| 分组 | 命令 |
+|---|---|
+| 视频 | `video` `pages` `playurl` `subtitle` `tags` `related` `online` `danmaku` |
+| 搜索/榜单 | `search` `search-all` `hot-search` `hot` `ranking` |
+| 用户/内容 | `user` `user-videos` `user-stat` `dynamic` `fav` `article` `audio` |
+| 番剧/直播 | `bangumi` `live` |
+| 创作中心·看板 | `creator-stat` `creator-trend` `creator-article-trend` `creator-article-stat` `creator-compare` `creator-playsource` `creator-dist` `creator-survey` |
+| 创作中心·稿件 | `creator-archives` `creator-archive` `creator-rating` `creator-rating-history` |
+| 创作中心·合集 | `creator-seasons` `creator-section` `creator-season-aid` `creator-season-create` `creator-season-edit` `creator-season-del` `creator-section-edit` `creator-episodes-add` `creator-season-switch` |
+| 创作中心·投稿辅助 | `creator-templates` `creator-topics` `creator-topic-types` `creator-tag-check` `creator-desc-format` `creator-tids` |
+| 创作中心·写 | `creator-cover` `creator-submit` `creator-edit` `creator-upload` `creator-del-article` `creator-del-dynamic` `creator-post` |
+| 登录/透传 | `login-import` `login-qr` `login-status` `login-clear` `raw` |
+
+每个命令的参数用 `--help` 查；端点与字段细节见 [`references/endpoints.md`](references/endpoints.md)、[`references/fields.md`](references/fields.md)、[`references/creator.md`](references/creator.md)。
+
+## 凭证纪律
+
+`SESSDATA`、`bili_jct`、`accessKey`、`refresh` 等价于账号密码。
+
+- 默认写到 `scripts/bili_cookie.txt`，已在 `.gitignore` 里排除；**不要提交、截图或贴进 issue**。
+- 任何回显都会把 `csrf` 打成 `***`，但 dry-run 的 URL 里仍可能出现其他参数，发 issue 前先自查。
+- 不用了跑 `login-clear`（可配合 `--cookie-file` 删除指定账号的文件）。
+
+## 已验证 / 已知限制
+
+- 21 个创作中心只读接口逐个实跑过；`creator-rating-history` 已 404，`creator-playsource` 返回 `data: null`，`creator-topic-types` 恒 20003，属于上游接口本身的问题。
+- 合集写入链路（建合集 → 改信息 → 改小节 → 加稿件 → 移除 → 删合集）在粉丝量足够的账号上跑通过，测试数据已清理。
+- 新号/未开通合集权限的账号，`season/add` 会回 `20082 您创建的合集个数太多了`——即使 0 个合集也这么报，实际是权限未开通。
+- 同一 IP 连续预上传会触发 `406 + code 601`，换账号也一样，属于 IP/设备级冷却。
+- `preupload` 之后的分片上传、`add/v3` 真正投递视频尚未端到端验证，代码按 upos 官方流程实现，首次使用建议先用 `creator-upload --probe --yes` 只探通道。
+
+## 目录结构
+
+```
+SKILL.md                 # Agent 入口：何时用、怎么调、坑在哪
+scripts/bili.py          # 唯一可执行文件，62 个子命令
+references/
+  auth.md                # 登录态：导入 / 扫码 / 凭证纪律
+  endpoints.md           # 公开接口 + 创作中心端点表
+  fields.md              # 常用返回字段
+  creator.md             # 创作中心详解 + 写入实测结论
+  upstream.md            # 上游文档来源与取舍
+```
+
+## 声明
+
+本项目为非官方工具，接口可能随站点改版失效；因使用本项目产生的账号、数据与合规风险由使用者自行承担。

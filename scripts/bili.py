@@ -42,6 +42,9 @@ import requests
 API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
+# 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
+VERSION = "0.1.0"
+
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
     46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49,
@@ -1786,6 +1789,7 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("-v", "--verbose", action="store_true", help="打印请求 URL 到 stderr")
 
     p = argparse.ArgumentParser(description="B 站公开数据查询 CLI", parents=[common])
+    p.add_argument("--version", action="version", version=f"bili.py {VERSION}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def add(name, help_text, fn):

@@ -1,6 +1,8 @@
 # bilibili-skill
 
-非官方的 B 站（bilibili）命令行工具 + Agent Skill：一条命令查公开数据，也能读写自己的创作中心。
+[English](README.en.md) · 中文
+
+非官方的 B 站（bilibili）命令行工具 + Agent Skill：一条命令查公开数据，也能读写自己的创作中心。当前版本 **v0.1.0**。
 
 > 与哔哩哔哩官方无关。所有接口来自网页端公开请求，账号操作风险自负，请遵守站点用户协议、控制请求频率，不要用于刷量、爬取隐私数据或任何违规用途。
 
@@ -22,6 +24,7 @@ git clone https://github.com/styisme/bilibili-skill.git
 cd bilibili-skill
 pip install -r requirements.txt
 python -X utf8 scripts/bili.py --help
+python -X utf8 scripts/bili.py --version        # bili.py 0.1.0
 ```
 
 当作 Agent Skill 使用时，把目录放到 skills 根下并把文件夹名改成 `bilibili`（与 `SKILL.md` 的 `name` 一致），例如：
@@ -112,3 +115,7 @@ references/
 ## 声明
 
 本项目为非官方工具，接口可能随站点改版失效；因使用本项目产生的账号、数据与合规风险由使用者自行承担。
+
+## License
+
+[MIT](LICENSE)

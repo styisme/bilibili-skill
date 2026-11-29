@@ -1,0 +1,107 @@
+# bilibili-skill
+
+[中文](README.md) · English
+
+An unofficial bilibili CLI plus Agent Skill: query public data with one command, and read/write your own Creator Center. Current version **v0.1.0**.
+
+> Not affiliated with bilibili. All endpoints are the ones the web client uses. You are responsible for your account and for complying with the site's terms; keep request rates low and do not use this for view farming, scraping private data, or any other abusive purpose.
+
+## Features
+
+- **62 subcommands**: 23 public-data, 34 Creator Center (21 read / 13 write), 4 auth, 1 raw passthrough.
+- **Only `requests`**: WBI signing, `buvid3` bootstrap and layered cookie loading are built in — no third-party signing library.
+- **Multiple accounts**: `--cookie-file` selects both the source and the destination, so accounts never overwrite each other.
+- **Safe writes**: every write command is dry-run by default (prints method / URL / params with `csrf` masked); add `--yes` to actually send.
+- **Readable errors**: `-404 / -412 / -101 / -111 / 20082 / 20085 / 601 / 62003` are translated into a cause and a next step.
+- **Agent friendly**: JSON on stdout, `--pretty` to indent, `--raw` for the untouched payload.
+
+## Install
+
+Python 3.9+.
+
+```bash
+git clone https://github.com/styisme/bilibili-skill.git
+cd bilibili-skill
+pip install -r requirements.txt
+python -X utf8 scripts/bili.py --version
+```
+
+To use it as an Agent Skill, place the directory under a skills root and rename it to `bilibili` so it matches the `name` in `SKILL.md`.
+
+## Quick start
+
+```bash
+# 1) Import a login session (PiliPlus JSON, browser cookie JSON, cookies.txt all work)
+python -X utf8 scripts/bili.py login-import "account.json" --pretty
+python -X utf8 scripts/bili.py login-status          # wait for is_login: true
+
+# 2) Public data, no login needed
+python -X utf8 scripts/bili.py video BV1xx411c7mD
+python -X utf8 scripts/bili.py search "罗小黑战记" --type video
+python -X utf8 scripts/bili.py bangumi ss1733
+
+# 3) Your Creator Center
+python -X utf8 scripts/bili.py creator-stat
+python -X utf8 scripts/bili.py creator-archives
+
+# 4) Writes: inspect the plan first, then add --yes
+python -X utf8 scripts/bili.py creator-cover cover.jpg
+python -X utf8 scripts/bili.py creator-season-create --title "Test season" --cover "<cover URL>" --yes
+```
+
+Second account:
+
+```bash
+python -X utf8 scripts/bili.py login-import "account.json" --mid <uid> --cookie-file scripts/bili_cookie_second.txt
+python -X utf8 scripts/bili.py creator-stat --cookie-file scripts/bili_cookie_second.txt
+```
+
+## Command groups
+
+| Group | Commands |
+|---|---|
+| Video | `video` `pages` `playurl` `subtitle` `tags` `related` `online` `danmaku` |
+| Search / rankings | `search` `search-all` `hot-search` `hot` `ranking` |
+| User / content | `user` `user-videos` `user-stat` `dynamic` `fav` `article` `audio` |
+| Bangumi / live | `bangumi` `live` |
+| Creator · dashboard | `creator-stat` `creator-trend` `creator-article-trend` `creator-article-stat` `creator-compare` `creator-playsource` `creator-dist` `creator-survey` |
+| Creator · videos | `creator-archives` `creator-archive` `creator-rating` `creator-rating-history` |
+| Creator · seasons | `creator-seasons` `creator-section` `creator-season-aid` `creator-season-create` `creator-season-edit` `creator-season-del` `creator-section-edit` `creator-episodes-add` `creator-season-switch` |
+| Creator · upload helpers | `creator-templates` `creator-topics` `creator-topic-types` `creator-tag-check` `creator-desc-format` `creator-tids` |
+| Creator · writes | `creator-cover` `creator-submit` `creator-edit` `creator-upload` `creator-del-article` `creator-del-dynamic` `creator-post` |
+| Auth / passthrough | `login-import` `login-qr` `login-status` `login-clear` `raw` |
+
+Run `<command> --help` for parameters. Endpoint and field details live in [`references/endpoints.md`](references/endpoints.md), [`references/fields.md`](references/fields.md) and [`references/creator.md`](references/creator.md).
+
+## Credentials
+
+`SESSDATA`, `bili_jct`, `accessKey` and `refresh` are equivalent to your password.
+
+- Sessions default to `scripts/bili_cookie.txt`, which is git-ignored. Never commit, screenshot or paste them into an issue.
+- Error output masks `csrf`, but a dry-run URL can still contain other parameters — check before sharing logs.
+- `login-clear` removes the saved session (combine with `--cookie-file` for a specific account).
+
+## Verified / known limits
+
+- All 21 Creator Center read endpoints were exercised; `creator-rating-history` is 404, `creator-playsource` returns `data: null`, `creator-topic-types` always returns 20003 — upstream issues, not client bugs.
+- The full season write chain (create → edit → rename section → add episode → remove → delete) passed on an account with sufficient permissions, and the test data was cleaned up.
+- Accounts without the season feature get `20082 "too many seasons"` from `season/add` even with zero seasons — it means the permission is not enabled.
+- Repeated preupload from one IP triggers `406 + code 601` regardless of account: an IP/device-level cooldown.
+- Chunked upload after `preupload` and the real `add/v3` submission are not yet verified end to end. Start with `creator-upload --probe --yes` to test the channel only.
+
+## Layout
+
+```
+SKILL.md                 # Agent entry point: when to use, how to call, pitfalls
+scripts/bili.py          # the only executable, 62 subcommands
+references/
+  auth.md                # login: import / QR / credential rules
+  endpoints.md           # public + Creator Center endpoint tables
+  fields.md              # common response fields
+  creator.md             # Creator Center details and write-test findings
+  upstream.md            # upstream doc sources and trade-offs
+```
+
+## License
+
+MIT. Not an official bilibili project; endpoints may break when the site changes, and you use it at your own risk.

@@ -1,0 +1,177 @@
+"""离线单元测试：只测纯函数，不实例化 BiliClient，不访问 B 站。
+
+运行：
+    python -m unittest discover -s tests -v
+"""
+
+import hashlib
+import json
+import os
+import sys
+import unittest
+import urllib.parse
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+import bili  # noqa: E402
+
+
+class ParseAccountsTest(unittest.TestCase):
+    def test_kv_string_keeps_only_cookie_keys(self):
+        accounts = bili.parse_accounts("SESSDATA=a%2Cb; bili_jct=tok; accessKey=secret; foo=bar")
+        self.assertEqual(len(accounts), 1)
+        self.assertEqual(accounts[0]["cookies"], {"SESSDATA": "a%2Cb", "bili_jct": "tok"})
+        self.assertIsNone(accounts[0]["mid"])
+
+    def test_pilipus_json_groups_by_mid(self):
+        raw = json.dumps({"123456": {"cookies": {"SESSDATA": "s", "bili_jct": "j"}, "accessKey": "x"}})
+        accounts = bili.parse_accounts(raw)
+        self.assertEqual(accounts, [{"mid": "123456", "cookies": {"SESSDATA": "s", "bili_jct": "j"}}])
+
+    def test_browser_cookie_array(self):
+        raw = json.dumps([{"name": "SESSDATA", "value": "s"}, {"name": "bili_jct", "value": "j"},
+                          {"name": "other", "value": "no"}])
+        accounts = bili.parse_accounts(raw)
+        # 数组形态按浏览器插件原样收下，不清洗键名（保持导出内容的完整性）
+        self.assertEqual(accounts[0]["cookies"], {"SESSDATA": "s", "bili_jct": "j", "other": "no"})
+
+    def test_netscape_cookies_txt(self):
+        raw = ".bilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\ts\n.bilibili.com\tTRUE\t/\tTRUE\t0\tbili_jct\tj\n"
+        accounts = bili.parse_accounts(raw)
+        self.assertEqual(accounts[0]["cookies"], {"SESSDATA": "s", "bili_jct": "j"})
+
+    def test_empty_and_garbage(self):
+        self.assertEqual(bili.parse_accounts(""), [])
+        self.assertEqual(bili.parse_accounts("foo=bar"), [])
+        self.assertEqual(bili.parse_accounts(None), [])
+
+    def test_bad_json_exits(self):
+        with self.assertRaises(SystemExit):
+            bili.parse_accounts("{not json")
+
+
+class VideoIdTest(unittest.TestCase):
+    def test_bvid_forms(self):
+        for raw in ("BV1xx411c7mD", "https://www.bilibili.com/video/BV1xx411c7mD?p=1", "  BV1xx411c7mD  "):
+            self.assertEqual(bili.bvid_or_aid(raw), ("bvid", "BV1xx411c7mD"))
+
+    def test_av_and_digits(self):
+        self.assertEqual(bili.bvid_or_aid("av170001"), ("aid", 170001))
+        self.assertEqual(bili.bvid_or_aid("170001"), ("aid", 170001))
+        self.assertEqual(bili.vid_param("AV170001"), {"aid": 170001})
+
+    def test_unrecognised_exits(self):
+        with self.assertRaises(SystemExit):
+            bili.bvid_or_aid("not-a-video")
+
+
+class FormattingTest(unittest.TestCase):
+    def test_duration(self):
+        self.assertEqual(bili.dur_str(0), "0:00")
+        self.assertEqual(bili.dur_str(65), "1:05")
+        self.assertEqual(bili.dur_str(3661), "1:01:01")
+        self.assertEqual(bili.dur_str("bad"), "")
+
+    def test_timestamp_is_cst(self):
+        self.assertEqual(bili.ts_str(0), "1970-01-01 08:00:00")
+        self.assertEqual(bili.ts_str(None), "")
+
+    def test_to_int_and_compact(self):
+        self.assertEqual(bili.to_int("12"), 12)
+        self.assertEqual(bili.to_int(None, 7), 7)
+        self.assertEqual(bili.compact({"a": 1, "b": None, "c": "", "d": [], "e": 0}), {"a": 1, "e": 0})
+
+    def test_clean_html(self):
+        self.assertEqual(bili.clean_html('<em class="keyword">罗小黑</em>&amp;战记'), "罗小黑&战记")
+        self.assertEqual(bili.clean_html(None), None)
+
+
+class NormaliseTest(unittest.TestCase):
+    def test_norm_video(self):
+        out = bili.norm_video({
+            "bvid": "BV1xx411c7mD", "aid": 1, "title": "t", "desc": "", "duration": 65,
+            "pubdate": 0, "owner": {"mid": 2, "name": "up", "face": None},
+            "stat": {"view": 3, "like": 0}, "videos": 1,
+            "pages": [{"cid": 9, "page": 1, "part": "P1", "duration": 65}],
+            "subtitle": {"list": []},
+        })
+        self.assertEqual(out["duration_str"], "1:05")
+        self.assertEqual(out["pub_time_str"], "1970-01-01 08:00:00")
+        self.assertEqual(out["url"], "https://www.bilibili.com/video/BV1xx411c7mD")
+        self.assertFalse(out["subtitle"])
+        self.assertEqual(out["pages_count"], 1)
+        self.assertNotIn("desc", out)          # 空串被 compact 掉
+        self.assertEqual(out["owner"], {"mid": 2, "name": "up"})
+        self.assertEqual(out["stat"], {"view": 3, "like": 0})  # 0 是有效值，不能被丢掉
+
+
+class SecretsTest(unittest.TestCase):
+    def test_mask_csrf_nested(self):
+        masked = bili._mask_csrf({"csrf": "SECRET", "nested": {"csrf": "SECRET2", "keep": 1}, "list": [{"csrf": "x"}]})
+        self.assertEqual(masked["csrf"], "***(已自动带上)")
+        self.assertEqual(masked["nested"]["csrf"], "***(已自动带上)")
+        self.assertEqual(masked["nested"]["keep"], 1)
+        self.assertEqual(masked["list"][0]["csrf"], "***(已自动带上)")
+
+    def test_bilierror_masks_csrf_in_url(self):
+        err = bili.BiliError(20082, "too many", "https://api.bilibili.com/x?csrf=TOKEN&a=1")
+        self.assertEqual(err.code, 20082)
+        self.assertNotIn("TOKEN", err.url)
+        self.assertIn("csrf=***", err.url)
+
+    def test_write_dry_run_never_calls_client(self):
+        class NoNetwork:
+            def request(self, *a, **kw):
+                raise AssertionError("dry-run 不应该发请求")
+
+        args = SimpleNamespace(yes=False)
+        out = bili._write(NoNetwork(), args, "POST", "https://example.com", params={"csrf": "TOKEN"})
+        self.assertTrue(out["dry_run"])
+        self.assertEqual(out["params"]["csrf"], "***(已自动带上)")
+        self.assertNotIn("TOKEN", json.dumps(out, ensure_ascii=False))
+
+
+class WbiSignTest(unittest.TestCase):
+    def test_sign_is_deterministic_and_matches_md5(self):
+        class Dummy:
+            @staticmethod
+            def mixin_key():
+                return "0123456789abcdef0123456789abcdef"
+
+        with mock.patch.object(bili.time, "time", return_value=1700000000):
+            signed = bili.BiliClient.sign(Dummy(), {"foo": "b ar", "num": 1, "skip": None})
+        self.assertEqual(signed["wts"], "1700000000")
+        self.assertNotIn("skip", signed)
+        query = urllib.parse.urlencode(
+            {"foo": "b ar", "num": "1", "wts": "1700000000"},
+            quote_via=urllib.parse.quote, safe="",
+        )
+        expected = hashlib.md5((query + "0123456789abcdef0123456789abcdef").encode()).hexdigest()
+        self.assertEqual(signed["w_rid"], expected)
+
+    def test_sign_filters_risky_chars(self):
+        class Dummy:
+            @staticmethod
+            def mixin_key():
+                return "m" * 32
+
+        with mock.patch.object(bili.time, "time", return_value=1):
+            signed = bili.BiliClient.sign(Dummy(), {"q": "a!'()*b"})
+        self.assertEqual(signed["q"], "ab")
+
+
+class CliSurfaceTest(unittest.TestCase):
+    def test_version_is_semver(self):
+        parts = bili.VERSION.split(".")
+        self.assertEqual(len(parts), 3)
+        self.assertTrue(all(p.isdigit() for p in parts))
+
+    def test_subcommand_count(self):
+        parser = bili.build_parser()
+        # argparse 私有结构，只在测试里摸一次；数量变了说明命令表被误改
+        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 62)
+
+
+if __name__ == "__main__":
+    unittest.main()

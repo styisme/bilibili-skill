@@ -22,6 +22,8 @@ python -X utf8 scripts/bili.py --help
 | `SKILL.md` | 给模型看的入口：何时用、命令速查、登录与写入纪律、已知坑 |
 | `scripts/bili.py` | 唯一可执行文件，所有子命令与 WBI/Cookie 逻辑都在这里 |
 | `references/*.md` | 端点表、字段说明、登录细节、创作中心实测结论 |
+| `tests/` | 离线单元测试：纯函数与 CLI 表面，不访问 B 站 |
+| `pyproject.toml` | 打包元数据，`pip install .` 后提供 `bili` 命令 |
 | `README.md` / `README.en.md` | 给人看的门面：特性、安装、快速开始、限制 |
 | `CHANGELOG.md` | 版本唯一来源，发布流水线从这里读版本号 |
 
@@ -30,11 +32,14 @@ python -X utf8 scripts/bili.py --help
 ## 本地验证（提交前必做）
 
 ```bash
+python -X utf8 -m unittest discover -s tests -v
 python -X utf8 -m py_compile scripts/bili.py
 python -X utf8 scripts/bili.py --version
 python -X utf8 scripts/bili.py --help
 python -X utf8 scripts/bili.py video BV1xx411c7mD --pretty   # 需要网络，可选
 ```
+
+新增纯函数时顺手在 `tests/` 补用例；测试里不要实例化 `BiliClient`，它会去拉 `buvid3` 和 WBI key。改了 CLI 表面（子命令数量、版本号）时，测试与 `CHANGELOG` 一起改。
 
 只读接口的改动请至少挑一个真实对象跑一次；写接口的改动至少跑一次不带 `--yes` 的 dry-run，确认参数与 URL 正确。真实写入请只在测试账号上做，并在 PR 描述里说明是否已清理。
 

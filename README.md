@@ -1,5 +1,10 @@
 # bilibili-skill
 
+[![CI](https://github.com/styisme/bilibili-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/styisme/bilibili-skill/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/styisme/bilibili-skill)](https://github.com/styisme/bilibili-skill/releases)
+[![License](https://img.shields.io/github/license/styisme/bilibili-skill)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.9%2B-blue)](https://github.com/styisme/bilibili-skill)
+
 [English](README.en.md) · 中文
 
 非官方的 B 站（bilibili）命令行工具 + Agent Skill：一条命令查公开数据，也能读写自己的创作中心。当前版本 **v0.1.0**。
@@ -41,6 +46,22 @@
 ## 安装
 
 需要 Python 3.9+。
+
+直接当命令装（推荐，装完命令名是 `bili`）：
+
+```bash
+pip install "git+https://github.com/styisme/bilibili-skill.git"
+bili --version
+bili --help
+```
+
+需要扫码登录并把链接渲染成二维码 PNG 时，再补一个可选依赖：
+
+```bash
+pip install segno
+```
+
+克隆下来跑源码（改代码、写扩展时用）：
 
 ```bash
 git clone https://github.com/styisme/bilibili-skill.git
@@ -147,12 +168,13 @@ references/
 
 版本号只有两个落点：`CHANGELOG.md` 顶部和 `scripts/bili.py` 的 `VERSION`，CI 会校验两者一致。
 
-- `ci.yml`：每次 push / PR 跑版本一致性、`py_compile`、`--version`、`--help`、62 个子命令数量、`SKILL.md` frontmatter，并检查仓库里没有半点儿登录态文件。全程不访问 bilibili。
+- `ci.yml`：每次 push / PR 跑版本一致性、`py_compile`、`--version`、`--help`、62 个子命令数量、`SKILL.md` frontmatter，检查没有登录态文件；另有三组离线测试（Python 3.9–3.13、Windows 3.12）和一次 `pip install .` 后的 `bili --version`。全程不访问 bilibili。
 - `release.yml`：只有 `CHANGELOG.md` 变更或手动触发时运行。读顶部版本号，同名 Release 已存在就跳过；否则打包 `bilibili-skill-<版本>.zip`（只含 SKILL.md、脚本、references、README、LICENSE、requirements），抽 CHANGELOG 当前段落当 release notes，再创建 Release。
 
 本地提交前至少跑：
 
 ```bash
+python -X utf8 -m unittest discover -s tests -v
 python -X utf8 -m py_compile scripts/bili.py
 python -X utf8 scripts/bili.py --version
 python -X utf8 scripts/bili.py --help

@@ -1,5 +1,10 @@
 # bilibili-skill
 
+[![CI](https://github.com/styisme/bilibili-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/styisme/bilibili-skill/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/styisme/bilibili-skill)](https://github.com/styisme/bilibili-skill/releases)
+[![License](https://img.shields.io/github/license/styisme/bilibili-skill)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.9%2B-blue)](https://github.com/styisme/bilibili-skill)
+
 [中文](README.md) · English
 
 An unofficial bilibili CLI plus Agent Skill: query public data with one command, and read/write your own Creator Center. Current version **v0.1.0**.
@@ -41,6 +46,22 @@ The original repo was closed not because its docs were inaccurate, but because *
 ## Install
 
 Python 3.9+.
+
+Install it as a command (recommended; the console script is `bili`):
+
+```bash
+pip install "git+https://github.com/styisme/bilibili-skill.git"
+bili --version
+bili --help
+```
+
+For QR-code login rendered to a PNG, add the optional dependency:
+
+```bash
+pip install segno
+```
+
+Or run from a clone (when you are editing the code):
 
 ```bash
 git clone https://github.com/styisme/bilibili-skill.git
@@ -137,12 +158,13 @@ This project follows [styisme/ai-development-guidelines](https://github.com/styi
 
 The version lives in exactly two places: the top of `CHANGELOG.md` and `VERSION` in `scripts/bili.py`; CI fails if they disagree.
 
-- `ci.yml` runs on every push and PR: version check, `py_compile`, `--version`, `--help`, subcommand count (62), `SKILL.md` frontmatter, and a check that no session files are tracked. It never calls bilibili.
+- `ci.yml` runs on every push and PR: version check, `py_compile`, `--version`, `--help`, subcommand count (62), `SKILL.md` frontmatter, and a check that no session files are tracked. It also runs offline unit tests on Python 3.9–3.13 plus Windows 3.12, and verifies `pip install .` exposes a working `bili` command. It never calls bilibili.
 - `release.yml` runs only when `CHANGELOG.md` changes or on manual dispatch. It reads the first version heading, skips if a release with that tag already exists, otherwise zips the whitelist of files into `bilibili-skill-<version>.zip`, extracts the matching CHANGELOG section as release notes, and creates the Release.
 
 Before committing:
 
 ```bash
+python -X utf8 -m unittest discover -s tests -v
 python -X utf8 -m py_compile scripts/bili.py
 python -X utf8 scripts/bili.py --version
 python -X utf8 scripts/bili.py --help

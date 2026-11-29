@@ -102,6 +102,31 @@ references/
   upstream.md            # upstream doc sources and trade-offs
 ```
 
+## Development and release
+
+The version lives in exactly two places: the top of `CHANGELOG.md` and `VERSION` in `scripts/bili.py`; CI fails if they disagree.
+
+- `ci.yml` runs on every push and PR: version check, `py_compile`, `--version`, `--help`, subcommand count (62), `SKILL.md` frontmatter, and a check that no session files are tracked. It never calls bilibili.
+- `release.yml` runs only when `CHANGELOG.md` changes or on manual dispatch. It reads the first version heading, skips if a release with that tag already exists, otherwise zips the whitelist of files into `bilibili-skill-<version>.zip`, extracts the matching CHANGELOG section as release notes, and creates the Release.
+
+Before committing:
+
+```bash
+python -X utf8 -m py_compile scripts/bili.py
+python -X utf8 scripts/bili.py --version
+python -X utf8 scripts/bili.py --help
+```
+
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+
+## Related docs
+
+- [CHANGELOG.md](CHANGELOG.md) — release history and the single source of the version used by CI
+- [CONTRIBUTING.md](CONTRIBUTING.md) — environment, layout, validation and commit rules
+- [SECURITY.md](SECURITY.md) — credential handling and private reporting
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) — validation levels, CI constraints and release flow
+- [references/](references/) — endpoint tables, fields, auth details and Creator Center findings
+
 ## License
 
 MIT. Not an official bilibili project; endpoints may break when the site changes, and you use it at your own risk.

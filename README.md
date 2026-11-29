@@ -112,6 +112,31 @@ references/
   upstream.md            # 上游文档来源与取舍
 ```
 
+## 开发与发布
+
+版本号只有两个落点：`CHANGELOG.md` 顶部和 `scripts/bili.py` 的 `VERSION`，CI 会校验两者一致。
+
+- `ci.yml`：每次 push / PR 跑版本一致性、`py_compile`、`--version`、`--help`、62 个子命令数量、`SKILL.md` frontmatter，并检查仓库里没有半点儿登录态文件。全程不访问 bilibili。
+- `release.yml`：只有 `CHANGELOG.md` 变更或手动触发时运行。读顶部版本号，同名 Release 已存在就跳过；否则打包 `bilibili-skill-<版本>.zip`（只含 SKILL.md、脚本、references、README、LICENSE、requirements），抽 CHANGELOG 当前段落当 release notes，再创建 Release。
+
+本地提交前至少跑：
+
+```bash
+python -X utf8 -m py_compile scripts/bili.py
+python -X utf8 scripts/bili.py --version
+python -X utf8 scripts/bili.py --help
+```
+
+发版就把 CHANGELOG 顶部加 `## [x.y.z]`、同步 `VERSION`，推送 main 即可。细节见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) 和 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 关联文档
+
+- [CHANGELOG.md](CHANGELOG.md) —— 版本记录，也是发布流水线读取版本号的唯一来源
+- [CONTRIBUTING.md](CONTRIBUTING.md) —— 环境、目录约定、验证与提交规范
+- [SECURITY.md](SECURITY.md) —— 凭据处理与私密报告渠道
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) —— 验证层级、CI 约束与发布链路
+- [references/](references/) —— 端点表、字段说明、登录细节、创作中心实测结论
+
 ## 声明
 
 本项目为非官方工具，接口可能随站点改版失效；因使用本项目产生的账号、数据与合规风险由使用者自行承担。

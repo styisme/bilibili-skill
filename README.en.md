@@ -115,6 +115,14 @@ references/
   upstream.md            # upstream doc sources and trade-offs
 ```
 
+## AI involvement and guidelines
+
+This project follows [styisme/ai-development-guidelines](https://github.com/styisme/ai-development-guidelines) (v1.0.0, CC BY 4.0): humans own requirements, review, verification and release decisions; AI generates, and generated work must be verifiable and disclosed.
+
+- [AI_DISCLOSURE.md](AI_DISCLOSURE.md) — what AI produced, what humans did, verification status and known risks (about 95% of the code is AI-generated)
+- [docs/AI-DEVELOPMENT-GUIDELINES.md](docs/AI-DEVELOPMENT-GUIDELINES.md) — the full guideline (Chinese translation of upstream v1.0.0)
+- [.github/pull_request_template.md](.github/pull_request_template.md) — PR checks: AI involvement, build on target, human review of sensitive code
+
 ## Development and release
 
 The version lives in exactly two places: the top of `CHANGELOG.md` and `VERSION` in `scripts/bili.py`; CI fails if they disagree.
@@ -136,6 +144,8 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) and [CONTRIBUTING.md](CONTRIBUTIN
 
 - [CHANGELOG.md](CHANGELOG.md) — release history and the single source of the version used by CI
 - [CONTRIBUTING.md](CONTRIBUTING.md) — environment, layout, validation and commit rules
+- [AI_DISCLOSURE.md](AI_DISCLOSURE.md) — AI involvement and verification status
+- [docs/AI-DEVELOPMENT-GUIDELINES.md](docs/AI-DEVELOPMENT-GUIDELINES.md) — AI development guideline (upstream v1.0.0)
 - [SECURITY.md](SECURITY.md) — credential handling and private reporting
 - [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) — upstream docs, dependencies and trademark attribution
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) — validation levels, CI constraints and release flow

@@ -126,6 +126,14 @@ references/
   upstream.md            # 上游文档来源与取舍
 ```
 
+## AI 参与与开发规范
+
+本项目按 [styisme/ai-development-guidelines](https://github.com/styisme/ai-development-guidelines)（v1.0.0，CC BY 4.0）执行：人类负责需求、审阅、验证与发布决策，AI 负责生成，生成内容必须可验证、可披露。
+
+- [AI_DISCLOSURE.md](AI_DISCLOSURE.md) —— AI 参与范围、人类工作、验证状态与已知风险（约 95% 代码由 AI 生成）
+- [docs/AI-DEVELOPMENT-GUIDELINES.md](docs/AI-DEVELOPMENT-GUIDELINES.md) —— 完整规范中译版
+- [.github/pull_request_template.md](.github/pull_request_template.md) —— PR 必查：AI 参与说明、目标环境编译、敏感代码人工审阅
+
 ## 开发与发布
 
 版本号只有两个落点：`CHANGELOG.md` 顶部和 `scripts/bili.py` 的 `VERSION`，CI 会校验两者一致。
@@ -147,6 +155,8 @@ python -X utf8 scripts/bili.py --help
 
 - [CHANGELOG.md](CHANGELOG.md) —— 版本记录，也是发布流水线读取版本号的唯一来源
 - [CONTRIBUTING.md](CONTRIBUTING.md) —— 环境、目录约定、验证与提交规范
+- [AI_DISCLOSURE.md](AI_DISCLOSURE.md) —— AI 参与范围与验证状态
+- [docs/AI-DEVELOPMENT-GUIDELINES.md](docs/AI-DEVELOPMENT-GUIDELINES.md) —— AI 开发规范（上游 v1.0.0）
 - [SECURITY.md](SECURITY.md) —— 凭据处理与私密报告渠道
 - [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) —— 上游接口文档、依赖与商标归属
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) —— 验证层级、CI 约束与发布链路

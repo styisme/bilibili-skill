@@ -91,6 +91,15 @@ jobs:
           print('frontmatter OK')
           PY
 
+      - name: Governance docs
+        shell: bash
+        run: |
+          test -f AI_DISCLOSURE.md
+          test -f docs/AI-DEVELOPMENT-GUIDELINES.md
+          test -f .github/pull_request_template.md
+          grep -q "AI_DISCLOSURE.md" README.md
+          echo 'governance docs OK'
+
       - name: No credentials tracked
         shell: bash
         run: |

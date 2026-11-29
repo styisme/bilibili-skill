@@ -61,6 +61,13 @@ python -X utf8 scripts/bili.py video BV1xx411c7mD --pretty   # 需要网络，�
 - `scripts/bili.py` 与 workflows 为本仓库代码，MIT；完整边界见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
 - 本项目仅供学习与测试，不接受把项目用于刷量、爬取隐私或违反站点协议的使用方式
 
+## AI 参与与规范
+
+- 本项目遵循 [styisme/ai-development-guidelines](https://github.com/styisme/ai-development-guidelines)（v1.0.0，CC BY 4.0），中译版在 [docs/AI-DEVELOPMENT-GUIDELINES.md](docs/AI-DEVELOPMENT-GUIDELINES.md)
+- 提交 PR 时必须在描述里说明 AI 参与程度；安全敏感代码（凭据读取、URL 拼接、写操作、文件写入、workflows 权限）必须由人类逐行审阅
+- PR 模板自带三项检查：AI 参与说明、目标环境编译、真实环境调用记录
+- 完整的参与范围与验证状态见 [AI_DISCLOSURE.md](AI_DISCLOSURE.md)，改代码后按第 5.3 条判断是否需要更新披露
+
 ## 版本与发布
 
 版本号只有两个落点：`CHANGELOG.md` 顶部 `## [x.y.z]` 和 `scripts/bili.py` 的 `VERSION`，两者必须一致，CI 会校验。

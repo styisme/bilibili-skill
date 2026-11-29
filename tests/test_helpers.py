@@ -170,7 +170,51 @@ class CliSurfaceTest(unittest.TestCase):
     def test_subcommand_count(self):
         parser = bili.build_parser()
         # argparse 私有结构，只在测试里摸一次；数量变了说明命令表被误改
-        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 62)
+        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 68)
+
+
+class RelationHistoryTest(unittest.TestCase):
+    def test_relation_user(self):
+        out = bili.norm_relation_user({
+            "mid": 42, "uname": "up", "attribute": 6, "mtime": 0,
+            "tag": [1], "special": 0, "official_verify": {"desc": "认证"},
+            "vip": {"vipStatus": 1},
+        })
+        self.assertEqual(out["attribute_text"], "互粉")
+        self.assertEqual(out["url"], "https://space.bilibili.com/42")
+        self.assertEqual(out["official"], "认证")
+
+    def test_history_item_archive(self):
+        out = bili.norm_history_item({
+            "title": "t", "author_name": "up", "view_at": 0, "progress": -1, "duration": 65,
+            "covers": None, "history": {"oid": 7, "bvid": "BV1xx411c7mD", "business": "archive"},
+        })
+        self.assertEqual(out["url"], "https://www.bilibili.com/video/BV1xx411c7mD")
+        self.assertNotIn("progress_str", out)
+        self.assertEqual(out["duration_str"], "1:05")
+
+    def test_history_item_article_uses_oid(self):
+        out = bili.norm_history_item({"title": "a", "history": {"oid": 123, "business": "article"}})
+        self.assertEqual(out["url"], "https://www.bilibili.com/read/cv123")
+
+    def test_toview_item(self):
+        out = bili.norm_toview_item({"bvid": "BV1xx411c7mD", "title": "t", "duration": 65,
+                                     "progress": 0, "owner": {"name": "up"}})
+        self.assertEqual(out["progress_str"], "0:00")
+        self.assertEqual(out["upper"], "up")
+
+    def test_fav_folder_collected_has_no_default_flag(self):
+        out = bili.norm_fav_folder({"id": 1, "title": "t", "attr": 22, "ctime": 0}, with_cover=True)
+        self.assertNotIn("default", out)
+        self.assertNotIn("ctime", out)
+        self.assertFalse(out["private"])
+
+    def test_series_item_kind_and_url(self):
+        out = bili.norm_series_item({"meta": {"season_id": 10, "name": "合集"}}, 42)
+        self.assertEqual(out["kind"], "合集")
+        self.assertEqual(out["url"], "https://space.bilibili.com/42/channels/collection/10")
+        out2 = bili.norm_series_item({"meta": {"series_id": 11, "name": "系列"}}, 42)
+        self.assertEqual(out2["url"], "https://space.bilibili.com/42/channels/series/11")
 
 
 if __name__ == "__main__":

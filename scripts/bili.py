@@ -43,7 +43,7 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
@@ -553,6 +553,152 @@ def norm_comment(r: dict) -> dict:
     })
 
 
+# ---------------------------------------------------------------- 用户关系 / 历史 / 系列 的归一化
+
+# 关系列表里的 attribute：0 未关注、2 已关注、6 互粉、128 拉黑。
+# 1（悄悄关注）官方已下线，但老数据里仍可能出现，这里保留原文避免误判。
+REL_ATTR_TEXT = {0: "未关注", 1: "悄悄关注（已下线）", 2: "已关注", 6: "互粉", 128: "已拉黑"}
+
+
+def _self_mid(c: BiliClient) -> int:
+    """不传 vmid 时从 Cookie 里取当前登录账号的 mid，省得用户自己查。"""
+    try:
+        mid = c.s.cookies.get("DedeUserID", domain=".bilibili.com")
+    except Exception:
+        mid = None
+    if not mid:
+        raise BiliError(-101, "需要 vmid，或先登录（Cookie 里要有 DedeUserID）")
+    return int(mid)
+
+
+def norm_relation_user(x: dict) -> dict:
+    """把关注/粉丝列表的单个用户压成常用字段；原始字段用 --raw 看。"""
+    official = x.get("official_verify") or {}
+    vip = x.get("vip") or {}
+    tags = x.get("tag")
+    return compact({
+        "mid": x.get("mid"), "name": x.get("uname"), "face": x.get("face"),
+        "sign": x.get("sign"),
+        "attribute": x.get("attribute"),
+        "attribute_text": REL_ATTR_TEXT.get(x.get("attribute")),
+        "mtime": x.get("mtime"), "mtime_str": ts_str(x.get("mtime")),
+        "special": x.get("special"), "tag": tags,
+        "official": official.get("desc"),
+        "vip_status": vip.get("vipStatus"),
+        "url": f"https://space.bilibili.com/{x.get('mid')}" if x.get("mid") else None,
+    })
+
+
+def _relation_page(c: BiliClient, url: str, params: dict, a) -> dict:
+    """关注/粉丝列表共用：取一页、归一化、把原始 data 挂在 raw 上。"""
+    body = c.get_json(url, params, raw_response=True)
+    d = body.get("data") or {}
+    items = [norm_relation_user(x) for x in (d.get("list") or [])]
+    out = compact({"total": d.get("total"), "count": len(items), "items": items})
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def norm_history_item(x: dict) -> dict:
+    """历史记录条目：把 history 子对象里的业务 id/业务类型提到顶层，并补一个可点链接。"""
+    h = x.get("history") or {}
+    business = h.get("business") or x.get("business")
+    cover = x.get("cover")
+    if not cover and x.get("covers"):
+        cover = (x.get("covers") or [None])[0]
+    oid = h.get("oid") or x.get("kid")
+    bvid = h.get("bvid")
+    if bvid:
+        url = f"https://www.bilibili.com/video/{bvid}"
+    elif business == "live" and oid:
+        url = f"https://live.bilibili.com/{oid}"
+    elif business == "article" and oid:
+        url = f"https://www.bilibili.com/read/cv{oid}"
+    else:
+        url = x.get("uri")
+    # progress 可能是 -1（表示"没看完/无进度"），此时别硬转成时长
+    progress = x.get("progress")
+    progress_str = dur_str(progress) if isinstance(progress, int) and progress >= 0 else None
+    return compact({
+        "title": x.get("title"), "long_title": x.get("long_title"),
+        "author": x.get("author_name"), "author_mid": x.get("author_mid"),
+        "business": business, "oid": oid, "bvid": bvid, "kid": x.get("kid"),
+        "cover": cover, "url": url,
+        "view_at": x.get("view_at"), "view_at_str": ts_str(x.get("view_at")),
+        "progress": progress, "progress_str": progress_str,
+        "duration": x.get("duration"), "duration_str": dur_str(x.get("duration")),
+        "badge": x.get("badge"), "is_fav": x.get("is_fav"),
+        "show_title": x.get("show_title"), "total": x.get("total"),
+        "live_status": x.get("live_status"),
+    })
+
+
+def norm_toview_item(x: dict) -> dict:
+    """稍后再看条目。字段与收藏夹内容接近，但多 add_at / progress。"""
+    owner = x.get("owner") or {}
+    return compact({
+        "bvid": x.get("bvid"), "aid": x.get("aid"), "cid": x.get("cid"),
+        "title": x.get("title"), "cover": x.get("pic"),
+        "upper": owner.get("name"), "upper_mid": owner.get("mid"),
+        "duration": x.get("duration"), "duration_str": dur_str(x.get("duration")),
+        "progress": x.get("progress"), "progress_str": dur_str(x.get("progress") or 0),
+        "add_at": x.get("add_at"), "add_at_str": ts_str(x.get("add_at")),
+        "url": f"https://www.bilibili.com/video/{x.get('bvid')}" if x.get("bvid") else None,
+    })
+
+
+def norm_fav_folder(x: dict, with_cover: bool = False) -> dict:
+    """收藏夹元数据。attr 是位标志：bit0=私密，bit1=非默认收藏夹。
+
+    “是否默认收藏夹”只对自己创建的收藏夹有意义；收藏别人的收藏夹时不要输出这个字段，
+    否则会把别人的普通收藏夹误标成“默认”。
+    """
+    attr = to_int(x.get("attr"))
+    upper = x.get("upper") or {}
+    out = compact({
+        "id": x.get("id"), "fid": x.get("fid"), "mid": x.get("mid"),
+        "title": x.get("title"), "media_count": x.get("media_count"),
+        "attr": attr,
+        "private": bool(attr & 1),
+        "upper": upper.get("name"),
+    })
+    if not with_cover:
+        out["default"] = not bool(attr & 2)
+    ctime = x.get("ctime")
+    if ctime:
+        out["ctime"] = ctime
+        out["ctime_str"] = ts_str(ctime)
+    if with_cover:
+        out["cover"] = x.get("cover")
+    return out
+
+
+def norm_series_item(x: dict, mid: int) -> dict:
+    """系列/合集条目：meta 里 season_id 表示合集，series_id 表示普通视频列表。"""
+    meta = x.get("meta") or {}
+    season_id = meta.get("season_id")
+    series_id = meta.get("series_id")
+    kind = "合集" if season_id else "系列"
+    sid = season_id or series_id
+    if season_id:
+        url = f"https://space.bilibili.com/{mid}/channels/collection/{season_id}"
+    elif series_id:
+        url = f"https://space.bilibili.com/{mid}/channels/series/{series_id}"
+    else:
+        url = None
+    recent = [compact({"bvid": z.get("bvid"), "title": z.get("title")})
+              for z in (x.get("archives") or [])[:3]]
+    return compact({
+        "kind": kind, "id": sid,
+        "season_id": season_id, "series_id": series_id,
+        "name": meta.get("name"), "description": meta.get("description"),
+        "cover": meta.get("cover"), "total": meta.get("total"),
+        "ctime": meta.get("ptime"), "ctime_str": ts_str(meta.get("ptime")),
+        "url": url, "recent": recent,
+    })
+
+
 # ---------------------------------------------------------------- 子命令实现
 
 def cmd_video(c: BiliClient, a) -> dict:
@@ -864,6 +1010,101 @@ def cmd_user_stat(c: BiliClient, a) -> dict:
         out["likes"] = up.get("likes")
     except BiliError:
         pass
+    return out
+
+
+def cmd_following(c: BiliClient, a) -> dict:
+    """关注列表。登录后可看自己的全部；看别人最多前 100 个（接口限制，不是 bug）。"""
+    mid = a.vmid or _self_mid(c)
+    params = {"vmid": mid, "pn": a.pn, "ps": a.ps,
+              "order_type": "attention" if a.order == "attention" else None}
+    out = _relation_page(c, f"{API}/x/relation/followings", params, a)
+    out.update({"vmid": mid, "page": {"pn": a.pn, "ps": a.ps}, "order": a.order})
+    return out
+
+
+def cmd_followers(c: BiliClient, a) -> dict:
+    """粉丝列表。接口最多只给前 1000 名，翻到后面返回空列表属正常。"""
+    mid = a.vmid or _self_mid(c)
+    out = _relation_page(c, f"{API}/x/relation/followers",
+                         {"vmid": mid, "pn": a.pn, "ps": a.ps}, a)
+    out.update({"vmid": mid, "page": {"pn": a.pn, "ps": a.ps}})
+    return out
+
+
+def cmd_history(c: BiliClient, a) -> dict:
+    """观看历史（web 游标版）。max/business/view_at 是下一页的“指针”，原样回传即可。"""
+    params = {"ps": a.ps, "type": None if a.type == "all" else a.type,
+              "max": a.max_id, "business": a.business, "view_at": a.view_at}
+    body = c.get_json(f"{API}/x/web-interface/history/cursor", params, raw_response=True)
+    d = body.get("data") or {}
+    cursor = d.get("cursor") or {}
+    items = [norm_history_item(x) for x in (d.get("list") or [])]
+    out = compact({
+        "type": a.type, "ps": a.ps,
+        "cursor": compact({"max": cursor.get("max"), "business": cursor.get("business"),
+                           "view_at": cursor.get("view_at"), "ps": cursor.get("ps")}),
+        "count": len(items), "items": items,
+    })
+    # 把游标整理成可直接复用的参数，方便 Agent 连续翻页
+    if items and cursor:
+        out["next"] = compact({"max": cursor.get("max"), "business": cursor.get("business"),
+                               "view_at": cursor.get("view_at"), "ps": a.ps})
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_toview(c: BiliClient, a) -> dict:
+    """稍后再看列表（只读）。接口一次返回全部，文档上限 100 条。"""
+    body = c.get_json(f"{API}/x/v2/history/toview", raw_response=True)
+    d = body.get("data") or {}
+    items = [norm_toview_item(x) for x in (d.get("list") or [])]
+    total = len(items)
+    if a.limit:
+        items = items[:a.limit]
+    return compact({"total": d.get("count", total), "returned": len(items), "items": items})
+
+
+def cmd_fav_folders(c: BiliClient, a) -> dict:
+    """收藏夹列表：created=自己创建的，collected=自己收藏的（别人的收藏夹）。"""
+    mid = a.vmid or _self_mid(c)
+    out = {"mid": mid}
+    if a.type in ("created", "all"):
+        d = c.get_json(f"{API}/x/v3/fav/folder/created/list-all",
+                       {"up_mid": mid, "type": 0, "web_location": "333.1387"},
+                       raw_response=True).get("data") or {}
+        out["created"] = {"count": d.get("count", 0),
+                          "folders": [norm_fav_folder(x) for x in (d.get("list") or [])]}
+    if a.type in ("collected", "all"):
+        body = c.get_json(f"{API}/x/v3/fav/folder/collected/list",
+                          {"up_mid": mid, "pn": a.pn, "ps": a.ps, "platform": "web"},
+                          raw_response=True)
+        d = body.get("data") or {}
+        out["collected"] = compact({
+            "count": d.get("count", 0), "page": {"pn": a.pn, "ps": a.ps},
+            "folders": [norm_fav_folder(x, with_cover=True) for x in (d.get("list") or [])],
+        })
+    if a.raw:
+        out["raw"] = True  # 原始结构较大，这里只标记；需要时用 raw 子命令单独打
+    return out
+
+
+def cmd_series(c: BiliClient, a) -> dict:
+    """用户的合集/视频列表（seasons_series_list）。合集看 season_id，系列看 series_id。"""
+    mid = a.vmid or _self_mid(c)
+    body = c.get_json(f"{API}/x/polymer/web-space/seasons_series_list",
+                      {"mid": mid, "page_num": a.pn, "page_size": a.ps, "web_location": "333.999"},
+                      wbi=True, raw_response=True)
+    d = body.get("data") or {}
+    il = d.get("items_lists") or {}
+    page = il.get("page") or {}
+    seasons = [norm_series_item(x, mid) for x in (il.get("seasons_list") or [])]
+    series = [norm_series_item(x, mid) for x in (il.get("series_list") or [])]
+    out = compact({"mid": mid, "page": page, "seasons": seasons, "series": series,
+                   "count": len(seasons) + len(series)})
+    if a.raw:
+        out["raw"] = d
     return out
 
 
@@ -1869,6 +2110,28 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("user-stat", "粉丝/关注/播放总量（relation/stat + space/upstat）", cmd_user_stat)
     sp.add_argument("mid", type=int)
 
+    sp = add("following", "关注列表（relation/followings）", cmd_following)
+    sp.add_argument("vmid", type=int, nargs="?", default=None, help="目标 mid，默认当前登录账号")
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=50, help="每页条数，默认 50")
+    sp.add_argument("--order", choices=("normal", "attention"), default="normal",
+                    help="normal=按关注顺序，attention=按最常访问（仅看自己时有效）")
+
+    sp = add("followers", "粉丝列表（relation/followers，最多前 1000 名）", cmd_followers)
+    sp.add_argument("vmid", type=int, nargs="?", default=None, help="目标 mid，默认当前登录账号")
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=50, help="每页条数，默认 50")
+
+    sp = add("history", "观看历史（web-interface/history/cursor，游标翻页）", cmd_history)
+    sp.add_argument("--type", choices=("all", "archive", "live", "article"), default="all",
+                    help="分类筛选：all/archive/live/article")
+    sp.add_argument("--ps", type=int, default=20, help="每页条数，接口上限 30")
+    sp.add_argument("--max", dest="max_id", type=int, default=None, help="游标：上一页最后一项的目标 id")
+    sp.add_argument("--business", default=None,
+                    help="游标：上一页最后一项的业务类型 archive/pgc/live/article-list/article")
+    sp.add_argument("--view-at", dest="view_at", type=int, default=None,
+                    help="游标：上一页最后一项的查看时间戳")
+
     sp = add("live", "直播间信息（live room/get_info + Master/info）", cmd_live)
     sp.add_argument("room_id", type=int)
 
@@ -1885,6 +2148,21 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("media_id", type=int)
     sp.add_argument("--pn", type=int, default=1)
     sp.add_argument("--ps", type=int, default=20, help="1-20")
+
+    sp = add("fav-folders", "收藏夹列表：自己创建的 + 自己收藏的", cmd_fav_folders)
+    sp.add_argument("vmid", type=int, nargs="?", default=None, help="目标 mid，默认当前登录账号")
+    sp.add_argument("--type", choices=("created", "collected", "all"), default="all",
+                    help="created=创建，collected=收藏，all=两者都查")
+    sp.add_argument("--pn", type=int, default=1, help="仅对 collected 有效")
+    sp.add_argument("--ps", type=int, default=20, help="仅对 collected 有效")
+
+    sp = add("toview", "稍后再看列表（v2/history/toview）", cmd_toview)
+    sp.add_argument("--limit", type=int, default=0, help="只返回前 N 条（0=全部）")
+
+    sp = add("series", "用户的合集/视频列表（seasons_series_list）", cmd_series)
+    sp.add_argument("vmid", type=int, nargs="?", default=None, help="目标 mid，默认当前登录账号")
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=20)
 
     sp = add("article", "专栏文章（article/view）", cmd_article)
     sp.add_argument("id", type=int, help="cvid 数字部分")

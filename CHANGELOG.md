@@ -5,6 +5,30 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.2.0] - 2026-11-29
+
+新增 6 个只读命令，把“关系 / 历史 / 稍后再看 / 收藏夹列表 / 合集系列”这几块补上；全部只发 GET，不需要 csrf，也不会触发任何付费操作。
+
+### Added
+
+- `following`：关注列表（`x/relation/followings`），支持 `--order attention`
+- `followers`：粉丝列表（`x/relation/followers`，最多前 1000 名）
+- `history`：观看历史（`x/web-interface/history/cursor`），支持 `--type` 分类与游标翻页
+- `toview`：稍后再看列表（`x/v2/history/toview`）
+- `fav-folders`：收藏夹列表（自己创建的 + 自己收藏的，`created/list-all` / `collected/list`）
+- `series`：用户的合集/视频列表（`x/polymer/web-space/seasons_series_list`）
+- 上述命令都支持不传 mid，默认取当前登录账号的 `DedeUserID`
+- 新增 6 个离线单测，覆盖关系、历史、稍后再看、收藏夹、系列字段归一化
+
+### Changed
+
+- 版本号 0.1.0 → 0.2.0；命令总数 62 → 68，公开数据命令 23 → 29
+
+### Notes
+
+- 以上全部为只读接口；Lv4 旧号实测 `following` 413、`followers` 36、`history` 5 条、`toview` 28 条均正常返回
+- `series` 使用 WBI 签名，公开账号也可查；未做写入，避免误操作
+
 ## [0.1.0] - 2026-11-29
 
 首个公开版本：把 B 站网页端在用的接口整理成一套可脚本化、可给 Agent 直接调用的 CLI。

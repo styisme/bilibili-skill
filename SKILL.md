@@ -1,6 +1,6 @@
 ---
 name: bilibili
-description: 查询并整理 B 站（bilibili / 哔哩哔哩）的公开数据与创作中心数据，并管理查询所需的登录态。适用于：查视频详情（BV/av 号解析、分P、cid）、播放地址与清晰度、字幕、TAG、相关推荐、在线人数、评论区（翻页/排序）、弹幕、搜索（视频/番剧/影视/直播/专栏/用户等分类搜索与综合搜索）、热搜、热门与排行榜、UP 主资料与投稿、粉丝数、直播间状态与主播信息、番剧/影视剧集明细、用户动态、收藏夹、专栏正文、音频歌曲信息、WBI 签名与接口调试；也适用于查自己账号的创作中心数据（累计播放/粉丝/点赞、30 天趋势、单稿诊断对比、观众地域性别年龄画像、电磁力、稿件列表与审核状态、合集增删改、话题与分区查询、投稿上传与稿件编辑删除）；还适用于导入 PiliPlus/浏览器导出的账号 JSON、cookies.txt 或 Cookie 串来获得登录态，以及扫码登录、查看/清除当前登录态。当用户提到 B站/bilibili/哔哩哔哩/BV号/av号/UP主/番剧/直播/弹幕/评论区/热门榜/创作中心/投稿/合集/电磁力/粉丝画像，或给出 bilibili 账号导出文件（如 PiliPlus 的 account json）、要求"登录 B 站/扫码登录/导入这个账号/用我的账号查收藏夹""看我最近播放数据/粉丝画像/我的合集""把视频传到B站"，或要求"看某个视频的数据""这个 UP 主的投稿""这个直播开了吗"时使用。
+description: 查询并整理 B 站（bilibili / 哔哩哔哩）的公开数据与创作中心数据，并管理查询所需的登录态。适用于：查视频详情（BV/av 号解析、分P、cid）、播放地址与清晰度、字幕、TAG、相关推荐、在线人数、评论区（翻页/排序）、弹幕、搜索（视频/番剧/影视/直播/专栏/用户等分类搜索与综合搜索）、热搜、热门与排行榜、UP 主资料与投稿、粉丝数、关注列表、粉丝列表、观看历史、稍后再看、收藏夹列表、合集/视频系列、直播间状态与主播信息、番剧/影视剧集明细、用户动态、收藏夹、专栏正文、音频歌曲信息、WBI 签名与接口调试；也适用于查自己账号的创作中心数据（累计播放/粉丝/点赞、30 天趋势、单稿诊断对比、观众地域性别年龄画像、电磁力、稿件列表与审核状态、合集增删改、话题与分区查询、投稿上传与稿件编辑删除）；还适用于导入 PiliPlus/浏览器导出的账号 JSON、cookies.txt 或 Cookie 串来获得登录态，以及扫码登录、查看/清除当前登录态。当用户提到 B站/bilibili/哔哩哔哩/BV号/av号/UP主/番剧/直播/弹幕/评论区/热门榜/创作中心/投稿/合集/电磁力/粉丝画像，或给出 bilibili 账号导出文件（如 PiliPlus 的 account json）、要求"登录 B 站/扫码登录/导入这个账号/用我的账号查收藏夹""看我最近播放数据/粉丝画像/我的合集""把视频传到B站"，或要求"看某个视频的数据""这个 UP 主的投稿""这个直播开了吗"时使用。
 ---
 
 # B 站数据查询
@@ -76,6 +76,36 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" login-qr --poll "<qrcode_key>"     
 读取优先级：`--cookie` > `BILI_COOKIE` > `BILI_SESSDATA` > `--cookie-file` > `scripts/bili_cookie.txt` > `~/.bili_cookie`。随时用 `login-status` 查当前是谁登录着，`login-clear` 删掉本地登录文件。
 
 **凭证纪律**：SESSDATA、bili_jct、accessKey、refresh 都等价于账号密码。只用于本机请求；导入/扫码的返回里只报字段名、mid、昵称、登录结果，**不打印任何 cookie 值**，dry-run 里的 csrf 也已打码；不要把 JSON 原文或 cookie 贴进回答、截图或提交到仓库。用户不再需要时跑 `login-clear`。
+
+
+## 关系 / 历史 / 稍后再看 / 系列
+
+这组命令全部只读，不需要 csrf，也不会产生任何费用；不传 mid 时默认取当前登录账号。
+
+```bash
+# 关注列表（--order attention 按最常访问排序；看别人最多前 100 个）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" following --ps 20
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" following 2 --ps 20
+
+# 粉丝列表（接口最多前 1000 名）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" followers --ps 20
+
+# 观看历史：先取一页，拿到 next 游标后再翻页
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" history --type all --ps 20
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" history --max <next.max> --business <next.business> --view-at <next.view_at>
+
+# 稍后再看
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" toview --limit 10
+
+# 收藏夹：自己创建的 + 自己收藏的（--type created/collected/all）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" fav-folders --type all --ps 20
+
+# 合集/视频列表
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" series --ps 20
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" series 37737161 --ps 20
+```
+
+注意：`history` 的 `max/business/view_at` 是链表式游标，直接把上一页返回的 `next` 原样回传即可；`-1` 的 `progress` 表示没有观看进度，不要当成时长。
 
 ## 创作中心
 

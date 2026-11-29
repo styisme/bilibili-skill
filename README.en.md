@@ -18,7 +18,7 @@ An unofficial bilibili CLI plus Agent Skill: query public data with one command,
 
 ## Features
 
-- **62 subcommands**: 23 public-data, 34 Creator Center (21 read / 13 write), 4 auth, 1 raw passthrough.
+- **68 subcommands**: 29 public-data, 34 Creator Center (21 read / 13 write), 4 auth, 1 raw passthrough.
 - **Only `requests`**: WBI signing, `buvid3` bootstrap and layered cookie loading are built in — no third-party signing library.
 - **Multiple accounts**: `--cookie-file` selects both the source and the destination, so accounts never overwrite each other.
 - **Safe writes**: every write command is dry-run by default (prints method / URL / params with `csrf` masked); add `--yes` to actually send.
@@ -137,7 +137,7 @@ Run `<command> --help` for parameters. Endpoint and field details live in [`refe
 
 ```
 SKILL.md                 # Agent entry point: when to use, how to call, pitfalls
-scripts/bili.py          # the only executable, 62 subcommands
+scripts/bili.py          # the only executable, 68 subcommands
 references/
   auth.md                # login: import / QR / credential rules
   endpoints.md           # public + Creator Center endpoint tables
@@ -158,7 +158,7 @@ This project follows [styisme/ai-development-guidelines](https://github.com/styi
 
 The version lives in exactly two places: the top of `CHANGELOG.md` and `VERSION` in `scripts/bili.py`; CI fails if they disagree.
 
-- `ci.yml` runs on every push and PR: version check, `py_compile`, `--version`, `--help`, subcommand count (62), `SKILL.md` frontmatter, and a check that no session files are tracked. It also runs offline unit tests on Python 3.9–3.13 plus Windows 3.12, and verifies `pip install .` exposes a working `bili` command. It never calls bilibili.
+- `ci.yml` runs on every push and PR: version check, `py_compile`, `--version`, `--help`, subcommand count (68), `SKILL.md` frontmatter, and a check that no session files are tracked. It also runs offline unit tests on Python 3.9–3.13 plus Windows 3.12, and verifies `pip install .` exposes a working `bili` command. It never calls bilibili.
 - `release.yml` runs only when `CHANGELOG.md` changes or on manual dispatch. It reads the first version heading, skips if a release with that tag already exists, otherwise zips the whitelist of files into `bilibili-skill-<version>.zip`, extracts the matching CHANGELOG section as release notes, and creates the Release.
 
 Before committing:

@@ -95,7 +95,9 @@
 | UP 主总播放/总点赞 | GET | `api.bilibili.com/x/space/upstat` | Cookie | mid | user/status_number.md |
 | 粉丝勋章墙 | GET | `api.live.bilibili.com/xlive/web-ucenter/user/MedalWall` | Cookie | target_id, page, page_size | user/medals.md |
 | 用户名查 mid | GET | `api.bilibili.com/x/polymer/web-dynamic/v1/name-to-uid` | Cookie | names | user/batch.md |
-| 关注/粉丝列表 | GET | `api.bilibili.com/x/relation/fans`\|`/followings` | Cookie | vmid, pn, ps | user/relation.md |
+| 粉丝列表（新） | GET | `api.bilibili.com/x/relation/fans` | Cookie | vmid, pn, ps, offset | user/relation.md |
+| 粉丝列表（旧） | GET | `api.bilibili.com/x/relation/followers` | Cookie | vmid, pn, ps | user/relation.md |
+| 关注列表 | GET | `api.bilibili.com/x/relation/followings` | Cookie | vmid, pn, ps, order_type | user/relation.md |
 
 ## 登录 / 账号
 

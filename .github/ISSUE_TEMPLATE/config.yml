@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞（私密报告）
+    url: https://github.com/styisme/bilibili-skill/security/advisories/new
+    about: 不要在公开 Issue 里贴 Cookie、账号信息或漏洞细节，请走私密渠道。
+  - name: 使用说明与已知限制
+    url: https://github.com/styisme/bilibili-skill#已验证--已知限制
+    about: 先看 README 的安装、写操作纪律和已知限制，再看 references/ 里对应接口的说明。

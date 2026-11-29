@@ -1,0 +1,62 @@
+name: Bug 报告
+description: 报告可复现的报错、返回码异常或输出错误
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先看 [README 的已知限制](https://github.com/styisme/bilibili-skill#已验证--已知限制)。
+        **不要贴 SESSDATA、bili_jct、accessKey、refresh 或完整账号导出文件**，报错里的 csrf 已经打码，其余参数也请自行脱敏。
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: "`python scripts/bili.py --version` 的输出"
+      placeholder: 例如 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 环境
+      description: 操作系统 + Python 版本
+      placeholder: Windows 11 / Python 3.13
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: 执行的命令
+      description: 完整命令，Cookie 部分用 `<COOKIE>` 代替
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: 实际输出
+      description: 贴 JSON 输出或报错；确认没有敏感字段
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+      description: 你认为应该返回什么，或对应网页端是什么表现
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 影响范围
+      options:
+        - 只读接口返回错误
+        - 写接口 dry-run 参数不对
+        - 写接口真实发送失败
+        - 登录态 / Cookie 相关问题
+        - 文档与代码不一致
+        - 其他
+    validations:
+      required: true

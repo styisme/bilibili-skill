@@ -15,5 +15,7 @@ venv/
 _test_*.jpg
 _test_*.png
 *.log
+build/
+release_notes.md
 .DS_Store
 Thumbs.db

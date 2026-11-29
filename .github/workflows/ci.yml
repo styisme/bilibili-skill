@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - 'docs/**'
+      - 'LICENSE'
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Version consistency
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib, re, sys
+          root = pathlib.Path('.')
+          changelog = (root / 'CHANGELOG.md').read_text(encoding='utf-8')
+          m = re.search(r'^##\s*\[?v?(\d+\.\d+\.\d+)', changelog, re.M)
+          if not m:
+              sys.exit('CHANGELOG.md 顶部没有 ## [x.y.z] 版本标题')
+          cl = m.group(1)
+          src = (root / 'scripts/bili.py').read_text(encoding='utf-8')
+          m2 = re.search(r'^VERSION\s*=\s*"([^"]+)"', src, re.M)
+          if not m2:
+              sys.exit('scripts/bili.py 里找不到 VERSION')
+          code = m2.group(1)
+          if cl != code:
+              sys.exit(f'版本不一致：CHANGELOG={cl}，bili.py={code}')
+          print(f'version {cl} OK')
+          PY
+
+      - name: Compile
+        run: python -X utf8 -m py_compile scripts/bili.py
+
+      - name: CLI smoke
+        shell: bash
+        run: |
+          python -X utf8 scripts/bili.py --version
+          python -X utf8 scripts/bili.py --help > /tmp/help.txt
+          python - <<'PY'
+          import importlib.util, pathlib, sys
+          p = pathlib.Path('scripts/bili.py')
+          spec = importlib.util.spec_from_file_location('bili', p)
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          parser = mod.build_parser()
+          sub = parser._subparsers._group_actions[0].choices
+          if len(sub) != 62:
+              sys.exit(f'子命令数量应为 62，实际 {len(sub)}')
+          print(f'subcommands {len(sub)} OK')
+          PY
+
+      - name: Skill frontmatter
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib, sys
+          text = pathlib.Path('SKILL.md').read_text(encoding='utf-8')
+          if not text.startswith('---'):
+              sys.exit('SKILL.md 缺少 frontmatter')
+          block = text.split('---', 2)[1]
+          keys = {}
+          for line in block.splitlines():
+              if ':' in line:
+                  k, v = line.split(':', 1)
+                  keys[k.strip()] = v.strip()
+          if keys.get('name') != 'bilibili':
+              sys.exit('SKILL.md 的 name 必须是 bilibili')
+          if len(keys.get('description', '')) < 20:
+              sys.exit('SKILL.md 的 description 太短')
+          print('frontmatter OK')
+          PY
+
+      - name: No credentials tracked
+        shell: bash
+        run: |
+          if git ls-files | grep -Ei '(^|/)bili_cookie|_account_.*\.json$|\.env$'; then
+            echo '仓库里出现了登录态文件，先删除并加进 .gitignore'
+            exit 1
+          fi
+          echo 'no credentials tracked'

@@ -37,6 +37,28 @@ class InjectionTest(unittest.TestCase):
         self.assertEqual(action, "close")
 
 
+class IssueQueueTest(unittest.TestCase):
+    def test_owner_bug_enters_auto_code(self):
+        out = triage.handle_issue(
+            {"number": 7, "title": "报错", "body": "命令失败",
+             "user": {"login": "styisme"}, "labels": []}, False)
+        self.assertTrue(out["auto_code"])
+        self.assertFalse(out["candidate"])
+
+    def test_external_without_approval_is_candidate(self):
+        out = triage.handle_issue(
+            {"number": 8, "title": "建议", "body": "希望增加导出",
+             "user": {"login": "someone"}, "labels": []}, False)
+        self.assertFalse(out["auto_code"])
+        self.assertTrue(out["candidate"])
+
+    def test_external_with_ai_approved_enters_auto_code(self):
+        out = triage.handle_issue(
+            {"number": 9, "title": "报错", "body": "无法运行",
+             "user": {"login": "someone"}, "labels": [{"name": "ai:approved"}]}, False)
+        self.assertTrue(out["auto_code"])
+
+
 class PrGuardTest(unittest.TestCase):
     def test_action_version_bump_is_accepted(self):
         diff = """diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml

@@ -24,7 +24,7 @@
 
 ## 验证状态
 
-- 已通过：GitHub Actions CI（版本一致性、`py_compile`、`--version`、`--help`、106 个子命令、SKILL.md frontmatter、无凭据入库、61 个离线单元测试在 Python 3.9–3.13 与 Windows 3.12、`pip install .` 后的 `bili --version`）
+- 已通过：GitHub Actions CI（版本一致性、`py_compile`、`--version`、`--help`、106 个子命令、SKILL.md frontmatter、无凭据入库、64 个离线单元测试在 Python 3.9–3.13 与 Windows 3.12、`pip install .` 后的 `bili --version`）
 - 已实测：21 个创作中心只读接口逐个调用；封面上传在多账号成功；合集写入链路在具备权限的账号上跑通并已清理测试数据
 - 未完成：`preupload → 分片 → add/v3` 的完整视频投递没有端到端跑通，只验证了 `--probe` 预上传；受限原因见 README「已知限制」
 - 未覆盖：不同网络环境、Mac/Linux 桌面行为、长时间稳定性与大并发

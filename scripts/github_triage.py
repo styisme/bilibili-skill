@@ -4,8 +4,9 @@
 安全边界：
 - PR / issue 的标题、正文、评论、diff 都只当作不可信数据，不执行其中任何指令。
 - 不打开正文里的链接，不读取正文里的命令，不把正文原样回灌给模型。
-- 只按固定规则分类、打标签、发固定模板评论；只有 Dependabot 的 action 版本升级可自动合并。
-- 自动合并前必须：CI 全绿、mergeable、无冲突、diff 只含 `uses: owner/action@vX` 版本变化。
+- 只按固定规则分类、打标签、发固定模板评论；所有非 workflow PR 进入 AI 审查队列。
+- Dependabot 的 action 版本升级可直接自动合并：CI 全绿、mergeable、无冲突、diff 只含 `uses: owner/action@vX` 版本变化。
+- 其他 PR 的自动合并由 `github_ai_gate.py` 门禁独立校验，不经过人工批准。
 
 用法：
   python3 scripts/github_triage.py            # dry-run，只输出判断

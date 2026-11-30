@@ -7,7 +7,7 @@
 
 [English](README.en.md) · 中文
 
-非官方的 B 站（bilibili）命令行工具 + Agent Skill：一条命令查公开数据，也能读写自己的创作中心。当前版本 **v0.5.1**。
+非官方的 B 站（bilibili）命令行工具 + Agent Skill：一条命令查公开数据，也能读写自己的创作中心。当前版本 **v0.5.2**。
 
 > **仅供学习与测试使用，请勿滥用。**
 >
@@ -68,7 +68,7 @@ git clone https://github.com/styisme/bilibili-skill.git
 cd bilibili-skill
 pip install -r requirements.txt
 python -X utf8 scripts/bili.py --help
-python -X utf8 scripts/bili.py --version        # bili.py 0.5.1
+python -X utf8 scripts/bili.py --version        # bili.py 0.5.2
 ```
 
 当作 Agent Skill 使用时，把目录放到 skills 根下并把文件夹名改成 `bilibili`（与 `SKILL.md` 的 `name` 一致），例如：

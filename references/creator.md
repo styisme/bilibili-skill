@@ -23,7 +23,7 @@
 | `creator-survey` | `x/web/data/survey` | `type` 1-8 | `{日期: {arc_inc: [{bvid,title,incr,ptime,cover}], total_inc, type_rank}}` | ✅ |
 | `creator-rating` | `studio/up-rating/v3/rating/info` | — | mid/level/score/credit/update_date | ✅ 但全 0（未开通电磁力） |
 | `creator-rating-history` | `studio/up-rating/rating/history` | `type` 1创作力 2影响力 3信用分 | date[] + score[] | ❌ 404（v3 也 404） |
-| `creator-archives` | `x2/creative/web/archives/sp` | `pn`、`ps` | `data.arc_audits[].Archive/stat`，`page.count` 总稿数 | ✅ 但 ptime/ctime 多为 0（官方注明） |
+| `creator-archives` | `x2/creative/web/archives/sp` | `pn`、`ps`（默认 50） | `data.arc_audits[].Archive/stat`，`stat` 含 view/like/coin/favorite/share/danmaku/reply，`page.count` 总稿数 | ✅ 36 条稿件一次拉完；ptime/ctime 多为 0（官方注明） |
 | `creator-archive` | `x/web/archive/videos` | `aid` | archive 基础 + videos[].cid | ✅ |
 | `creator-seasons` | `x2/creative/web/seasons` | `pn`、`ps`（**必传**，缺了 -400） | `data.seasons[].season` / `seasonStat` / `sections.sections` / `part_episodes` | ✅ |
 | `creator-section` | `x2/creative/web/season/section` | `id`=合集 id | `section` 恒空；真实数据在 `data.episodes[]` | ✅（注意结构） |

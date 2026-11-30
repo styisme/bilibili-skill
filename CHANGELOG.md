@@ -5,6 +5,16 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.5.2] - 2026-11-30
+
+修正 `creator-archives` 的输出裁剪：创作中心 `x2/creative/web/archives/sp` 的 `arc_audits[].stat` 本来就带完整互动数据，但命令只映射了 `play/like/review`，而且 `play` 误取了不存在的 `stat.play`（实际字段是 `stat.view`），导致输出里播放、收藏、投币、分享、弹幕全是空的。
+
+### Fixed
+
+- `creator-archives` 补齐 `play`（`stat.view`）、`like`、`coin`、`favorite`、`share`、`danmaku`、`reply`、`dislike`
+- `--ps` 默认从 20 改成 50；36 条稿件一次请求即可拉完，不必逐支调用 `view`
+- 这条只适用于自己的账号；查别人账号的公开投稿列表仍只能拿到 `play/comment`，要 like/favorite/coin 仍需逐支 `view`
+
 ## [0.5.1] - 2026-11-30
 
 修复 0.5.0 目录抽取的 host 白名单 bug：上一版只收 `api.` / `passport.`，把 `member.bilibili.com` 的创作中心接口整体漏掉，导致 `api-list --group 创作中心` 只剩 3 条电磁力接口。

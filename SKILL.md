@@ -253,7 +253,7 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-survey --type 1
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-compare BV1xx411c7mD --size 5
 
 # 稿件列表（审核状态）/ 单稿基础信息
-python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-archives --pn 1 --ps 20
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-archives --pn 1 --ps 50
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-archive 117698528873276
 
 # 合集：列表 → 某个合集的视频 → 某条稿件属于哪个合集
@@ -401,7 +401,7 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `creator-survey` | 稿件操作来源占比 | `--type 1-8` |
 | `creator-rating` | 电磁力等级/分数/信用分 | — |
 | `creator-rating-history` | 电磁力历史（已 404） | `--type 1/2/3` |
-| `creator-archives` | 稿件列表（审核状态） | `--pn` `--ps` |
+| `creator-archives` | 稿件列表（含播放/点赞/收藏/投币，默认 50 条） | `--pn` `--ps` |
 | `creator-archive <aid>` | 单稿创作中心信息 | — |
 | `creator-seasons` | 合集列表（含小节） | `--pn` `--ps`（必传） |
 | `creator-section` | 某小节下的视频明细 | `--section-id`（参数是小节 ID，`--season-id` 兼容旧写法） |

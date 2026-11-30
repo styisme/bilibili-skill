@@ -48,7 +48,7 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
@@ -1797,7 +1797,10 @@ def cmd_creator_archives(c: BiliClient, a) -> dict:
         row = compact({"aid": arc.get("aid"), "bvid": arc.get("bvid"), "title": arc.get("title"),
                        "state": arc.get("state"), "state_desc": arc.get("state_desc"),
                        "duration": arc.get("duration"), "typename": it.get("typename"),
-                       "play": st.get("play"), "like": st.get("like"), "review": st.get("review")})
+                       "play": st.get("view"), "like": st.get("like"), "coin": st.get("coin"),
+                       "favorite": st.get("favorite"), "share": st.get("share"),
+                       "danmaku": st.get("danmaku"), "reply": st.get("reply"),
+                       "dislike": st.get("dislike")})
         if arc.get("ptime"):
             row["ptime"] = ts_str(arc.get("ptime"))
         rows.append(row)
@@ -3069,7 +3072,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("bangumi-index", "番剧/影视索引（按年份、地区、状态筛选）", cmd_bangumi_index)
     sp.add_argument("--season-type", type=int, default=1, help="1番剧 2电影 3纪录片 4国创 5电视剧 7综艺")
     sp.add_argument("--page", type=int, default=1)
-    sp.add_argument("--ps", type=int, default=20)
+    sp.add_argument("--ps", type=int, default=50, help="每页条数，默认 50（36 条稿件一次拉完）")
     sp.add_argument("--year", default=None, help="年份区间，如 [2025,2026)")
     sp.add_argument("--area", default=None, help="地区代码，如 2=日本，1,6,7=中国")
     sp.add_argument("--is-finish", type=int, default=None, help="1完结 0连载，不给=全部")
@@ -3113,7 +3116,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("series", "用户的合集/视频列表（seasons_series_list）", cmd_series)
     sp.add_argument("vmid", type=int, nargs="?", default=None, help="目标 mid，默认当前登录账号")
     sp.add_argument("--pn", type=int, default=1)
-    sp.add_argument("--ps", type=int, default=20)
+    sp.add_argument("--ps", type=int, default=50, help="每页条数，默认 50（36 条稿件一次拉完）")
 
 
     sp = add("collection-videos", "合集/视频列表内的视频明细", cmd_collection_videos)
@@ -3122,7 +3125,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="season=合集（mid 可省略），series=视频列表（必须给 --mid）")
     sp.add_argument("--mid", type=int, default=0, help="创建者 mid；系列必填，合集可省略")
     sp.add_argument("--pn", type=int, default=1)
-    sp.add_argument("--ps", type=int, default=20)
+    sp.add_argument("--ps", type=int, default=50, help="每页条数，默认 50（36 条稿件一次拉完）")
     sp.add_argument("--sort", choices=("asc", "desc"), default=None, help="series 排序：asc 升序，desc 默认")
     sp.add_argument("--sort-reverse", action="store_true", help="season 升序（默认降序）")
 
@@ -3175,7 +3178,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("creator-archives", "创作中心稿件列表（含审核状态）", cmd_creator_archives)
     sp.add_argument("--pn", type=int, default=1)
-    sp.add_argument("--ps", type=int, default=20)
+    sp.add_argument("--ps", type=int, default=50, help="每页条数，默认 50（36 条稿件一次拉完）")
 
     sp = add("creator-archive", "单个稿件的创作中心基础信息", cmd_creator_archive)
     sp.add_argument("aid", type=int)

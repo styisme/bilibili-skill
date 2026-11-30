@@ -7,7 +7,7 @@
 
 [中文](README.md) · English
 
-An unofficial bilibili CLI plus Agent Skill: query public data with one command, and read/write your own Creator Center. Current version **v0.5.1**.
+An unofficial bilibili CLI plus Agent Skill: query public data with one command, and read/write your own Creator Center. Current version **v0.5.2**.
 
 > **For learning and testing only. Do not abuse.**
 >

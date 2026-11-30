@@ -7,7 +7,7 @@
 
 [English](README.en.md) · 中文
 
-非官方的 B 站（bilibili）命令行工具 + Agent Skill：一条命令查公开数据，也能读写自己的创作中心。当前版本 **v0.5.0**。
+非官方的 B 站（bilibili）命令行工具 + Agent Skill：一条命令查公开数据，也能读写自己的创作中心。当前版本 **v0.5.1**。
 
 > **仅供学习与测试使用，请勿滥用。**
 >
@@ -68,7 +68,7 @@ git clone https://github.com/styisme/bilibili-skill.git
 cd bilibili-skill
 pip install -r requirements.txt
 python -X utf8 scripts/bili.py --help
-python -X utf8 scripts/bili.py --version        # bili.py 0.5.0
+python -X utf8 scripts/bili.py --version        # bili.py 0.5.1
 ```
 
 当作 Agent Skill 使用时，把目录放到 skills 根下并把文件夹名改成 `bilibili`（与 `SKILL.md` 的 `name` 一致），例如：
@@ -130,7 +130,7 @@ python -X utf8 scripts/bili.py creator-stat --cookie-file scripts/bili_cookie_se
 
 ## 全量接口目录
 
-`scripts/api_catalog.py` 把原始 API 文档里的 **428 个去重接口**（GET 289 / POST 139）全部编成目录，`api` / `api-list` 两个命令直接按 slug 调用，不用再手写 wrapper：
+`scripts/api_catalog.py` 把原始 API 文档里的 **477 个接口（文档 476 + 实测补充 1）**（GET 318 / POST 159）全部编成目录，`api` / `api-list` 两个命令直接按 slug 调用，不用再手写 wrapper：
 
 ```bash
 # 查有哪些接口：按分组、关键词、方法过滤

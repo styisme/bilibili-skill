@@ -308,11 +308,18 @@ class RemainingReadOnlyTest(unittest.TestCase):
 
 class ApiCatalogTest(unittest.TestCase):
     def test_catalog_size_and_methods(self):
-        self.assertEqual(len(bili.CATALOG), 428)
+        self.assertEqual(len(bili.CATALOG), 477)
         methods = [row[4] for row in bili.CATALOG]
-        self.assertEqual(methods.count("GET"), 289)
-        self.assertEqual(methods.count("POST"), 139)
+        self.assertEqual(methods.count("GET"), 318)
+        self.assertEqual(methods.count("POST"), 159)
         self.assertNotIn("?", methods)
+
+    def test_member_hosts_are_covered(self):
+        rows = [r for r in bili.CATALOG if r[3].startswith("member.bilibili.com/")]
+        self.assertGreaterEqual(len(rows), 30)
+        creative = [r for r in bili.CATALOG if r[2] == "创作中心"]
+        self.assertEqual(len(creative), 39)
+        self.assertIn("x-web-data-archive", {r[0] for r in creative})
 
     def test_slugs_unique(self):
         slugs = [row[0] for row in bili.CATALOG]

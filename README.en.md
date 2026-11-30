@@ -7,7 +7,7 @@
 
 [中文](README.md) · English
 
-An unofficial bilibili CLI plus Agent Skill: query public data with one command, and read/write your own Creator Center. Current version **v0.5.0**.
+An unofficial bilibili CLI plus Agent Skill: query public data with one command, and read/write your own Creator Center. Current version **v0.5.1**.
 
 > **For learning and testing only. Do not abuse.**
 >
@@ -120,7 +120,7 @@ Run `<command> --help` for parameters. Endpoint and field details live in [`refe
 
 ## Full endpoint catalog
 
-`scripts/api_catalog.py` encodes all **428 deduplicated endpoints** from the upstream API docs (289 GET / 139 POST), so `api` / `api-list` can call them by slug without a hand-written wrapper:
+`scripts/api_catalog.py` encodes all **477 endpoints (476 from the docs + 1 verified supplement)** (318 GET / 159 POST), so `api` / `api-list` can call them by slug without a hand-written wrapper:
 
 ```bash
 python -X utf8 scripts/bili.py api-list --group 用户 --detail
@@ -129,7 +129,7 @@ python -X utf8 scripts/bili.py api x-dynamic-feed-dyn-thumb --param dyn_id=123  
 python -X utf8 scripts/bili.py api x-dynamic-feed-dyn-thumb --param dyn_id=123 --yes    # send
 ```
 
-The full list is in [`references/api-catalog.md`](references/api-catalog.md). Six endpoints marked deprecated are listed but refused; POST endpoints are dry-run unless `--yes` is passed.
+The full list is in [`references/api-catalog.md`](references/api-catalog.md). Eight endpoints marked deprecated are listed but refused; POST endpoints are dry-run unless `--yes` is passed.
 
 ## Credentials
 

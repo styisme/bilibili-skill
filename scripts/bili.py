@@ -48,7 +48,7 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
@@ -3303,7 +3303,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("login-status", "查看当前登录态（nav）", cmd_login_status)
     sp = add("login-clear", "删除本地保存的登录态文件", cmd_login_clear)
 
-    sp = add("api-list", "列出 API 文档里的接口目录（428 条）", cmd_api_list)
+    sp = add("api-list", "列出 API 文档里的接口目录（477 条）", cmd_api_list)
     sp.add_argument("--group", help="按分组过滤，如 用户 / 直播 / 视频")
     sp.add_argument("--method", default="GET", help="GET/POST/ALL，默认只看 GET")
     sp.add_argument("--search", help="在 slug/标题/URL/分组里搜关键词")

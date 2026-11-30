@@ -9,7 +9,7 @@
 ## AI 参与的部分
 
 - `scripts/bili.py`：104 个子命令、WBI 签名、Cookie 分层加载、错误码归一化、dry-run 写入保护，均由 AI 生成
-- `scripts/api_catalog.py`：428 个文档接口的自动目录（slug/方法/鉴权/参数）由 AI 从上游文档抽取生成
+- `scripts/api_catalog.py`：477 个接口（文档 476 + 实测补充 1）的自动目录（slug/方法/鉴权/参数）由 AI 从上游文档抽取生成
 - `SKILL.md` 与 `references/*.md`：命令速查、端点表、字段说明、登录细节、创作中心实测结论，由 AI 整理
 - `.github/workflows/*`、`docs/*`、README、CONTRIBUTING、SECURITY、THIRD-PARTY-NOTICES：由 AI 起草
 - 测试策略与 `tests/`（42 个离线用例：账号解析、视频 ID、格式化、WBI 签名、csrf 打码、dry-run、子命令计数、接口目录）由 AI 设计

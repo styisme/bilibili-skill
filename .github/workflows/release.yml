@@ -68,7 +68,7 @@ jobs:
           python - "$VERSION" <<'PY'
           import pathlib, sys, zipfile
           version = sys.argv[1]
-          files = ["SKILL.md", "README.md", "README.en.md", "LICENSE", "requirements.txt", "pyproject.toml", "scripts/bili.py", "scripts/api_catalog.py"]
+          files = ["SKILL.md", "README.md", "README.en.md", "LICENSE", "requirements.txt", "pyproject.toml", "scripts/bili.py", "scripts/api_catalog.py", "scripts/build_api_catalog.py"]
           files += [str(p) for p in sorted(pathlib.Path('references').glob('*.md'))]
           missing = [f for f in files if not pathlib.Path(f).is_file()]
           if missing:

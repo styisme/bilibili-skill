@@ -196,9 +196,9 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" server-time
 
 几个坑：`fav-ids` 未登录时对他人公开收藏夹返回空数组，要看内容仍得带 Cookie；`live-danmaku-history` 冷门房间可能 0 条；`rec-archives` 频率高会被 `-412` 风控，隔几秒再试。
 
-## 全量接口目录（文档 428 个接口）
+## 全量接口目录（文档 476 + 实测补充 1 = 477 个接口）
 
-原始 API 文档去重后共 428 个接口（GET 289 / POST 139），全部编进 `scripts/api_catalog.py`。文档里没单独写 wrapper 的，用 `api` 按 slug 直接调；找不到 slug 先 `api-list`。
+原始 API 文档去重后共 476 个接口，加 1 个实测补充共 477 个（GET 318 / POST 159），全部编进 `scripts/api_catalog.py`。文档里没单独写 wrapper 的，用 `api` 按 slug 直接调；找不到 slug 先 `api-list`。
 
 ```bash
 # 查目录：按分组 / 关键词 / 方法；--detail 带参数名和是否必填
@@ -387,7 +387,7 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `login-clear` | 删除本地保存的登录文件 | `--cookie-file` |
 | `raw <url>` | 任意接口透传 | `--param k=v`（可重复）`--wbi` |
 | `api <slug>` | 按文档目录调用任意接口 | `--param k=v` `--form k=v` `--json-body` `--yes`(POST) `--wbi` |
-| `api-list` | 列出 428 个文档接口 | `--group` `--method` `--search` `--detail` `--all` |
+| `api-list` | 列出 477 个接口（文档 476 + 补充 1） | `--group` `--method` `--search` `--detail` `--all` |
 | `buvid` | 领取 buvid3/buvid4 | — |
 | `server-time` | B 站服务器时间戳 | — |
 | **创作中心·只读** | | 全部需 Cookie |
@@ -503,7 +503,7 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" raw https://api.bilibili.com/x/xxx 
 ## 参考文件
 
 - `references/endpoints.md`：按业务域整理的端点总表（URL、方法、鉴权、参数、对应上游文档）。
-- `references/api-catalog.md`：文档 428 个接口的全量目录（slug、方法、鉴权、参数），配 `api` / `api-list` 用。
+- `references/api-catalog.md`：477 个接口的全量目录（文档 476 + 补充 1）（slug、方法、鉴权、参数），配 `api` / `api-list` 用。
 - `references/fields.md`：视频/用户/评论/搜索/直播/番剧/动态的核心字段、评论区类型码、清晰度与格式码、分区 tid。
 - `references/auth.md`：WBI 签名算法（含重排表）、buvid3/4、Cookie 字段、公共错误码。
 - `references/creator.md`：创作中心 38 个接口的参数/返回/踩坑、上传五段链路、类型码与实测结论。

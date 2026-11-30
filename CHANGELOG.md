@@ -5,6 +5,24 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.5.1] - 2026-11-30
+
+修复 0.5.0 目录抽取的 host 白名单 bug：上一版只收 `api.` / `passport.`，把 `member.bilibili.com` 的创作中心接口整体漏掉，导致 `api-list --group 创作中心` 只剩 3 条电磁力接口。
+
+### Fixed
+
+- 目录抽取改为覆盖 `member.bilibili.com`、`app.bilibili.com`、`manga.bilibili.com`、`big.bilibili.com`、`music.bilibili.com`、`link.bilibili.com`、`pay.bilibili.com`、`message.bilibili.com`、`account.bilibili.com`、`customerservice.bilibili.com`、`s.search.bilibili.com`、`api.biliapi.com` 等接口 host
+- 排除文档里夹带的网页地址，只保留 `/x`、`/x2`、`/api`、`/twirp` 等接口路径
+- 文档去重接口 428 → **476**，另加 1 个实测补充 `x-web-data-archive`，目录共 **477** 条；GET 318、POST 159，文档标记失效 8
+- 创作中心分组 4 → **39** 条；新增 `x-web-index-stat`、`x-web-data-base`、`x-web-data-archive`、`x-web-data-survey`、`x-web-data-playsource`、`x-web-data-pandect`、`x-web-data-article`、`x2-creative-web-archives-sp` 等
+- 新增 `scripts/build_api_catalog.py`，目录可从文档快照重新生成，避免再手写抽取逻辑
+
+### Notes
+
+- **单稿逐日播放曲线没有现成接口**：`x/web/data/archive` 只返回昨日结算的单稿聚合值；`x/web/data/survey` 只返回上一天各稿件的增量；`x/web/data/pandect` 只返回全账号 30 天总量。要得到单稿逐日曲线，只能每天调 `creator-survey` 落库累积。
+- 0.5.1 为 PATCH：只修目录覆盖 bug，不新增子命令，命令总数仍为 104。
+- 实测 `x-web-index-stat`、`x-web-data-archive`、`x-web-data-base`、`x-web-data-survey`、`x-web-data-archive-diagnose-compare` 均返回 `code: 0`。
+
 ## [0.5.0] - 2026-11-30
 
 把原始 API 文档重新扒了一遍，去重后 **428 个接口**全部编进目录；新增 `api` / `api-list`，文档里没手写 wrapper 的也能按 slug 调用。

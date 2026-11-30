@@ -45,12 +45,12 @@ class IssueQueueTest(unittest.TestCase):
         self.assertTrue(out["auto_code"])
         self.assertFalse(out["candidate"])
 
-    def test_external_without_approval_is_candidate(self):
+    def test_external_actionable_issue_enters_auto_code(self):
         out = triage.handle_issue(
             {"number": 8, "title": "建议", "body": "希望增加导出",
              "user": {"login": "someone"}, "labels": []}, False)
-        self.assertFalse(out["auto_code"])
-        self.assertTrue(out["candidate"])
+        self.assertTrue(out["auto_code"])
+        self.assertFalse(out["candidate"])
 
     def test_external_with_ai_approved_enters_auto_code(self):
         out = triage.handle_issue(

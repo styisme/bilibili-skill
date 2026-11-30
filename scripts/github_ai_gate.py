@@ -106,8 +106,6 @@ def gate(pr_number: int, review_file: pathlib.Path, execute: bool) -> dict:
     checks = pr.get("statusCheckRollup") or []
     out = {"pr": pr_number, "author": author, "decision": "blocked", "reasons": []}
 
-    if author != OWNER and "ai:approved" not in labels:
-        out["reasons"].append("非 owner PR 未带 ai:approved 标签")
     if triage.detect_injection(f"{pr.get('title') or ''}\n{pr.get('body') or ''}\n{pr.get('diff') or ''}"):
         out["reasons"].append("PR 内容含疑似提示词注入")
     paths_ok, blocked = safe_paths(files)
@@ -158,8 +156,6 @@ def list_candidates(dump_dir: pathlib.Path) -> dict:
         author = ((pr.get("author") or {}).get("login") or "").lower()
         labels = {x.get("name") for x in (pr.get("labels") or [])}
         blocked = []
-        if author != OWNER and "ai:approved" not in labels:
-            blocked.append("not_owner")
         if triage.detect_injection(f"{pr.get('title') or ''}\n{pr.get('body') or ''}\n{pr.get('diff') or ''}"):
             blocked.append("prompt_injection")
         paths_ok, bad = safe_paths(files)
@@ -186,8 +182,7 @@ def list_candidates(dump_dir: pathlib.Path) -> dict:
         author = ((issue.get("author") or {}).get("login") or "").lower()
         labels = {x.get("name") for x in (issue.get("labels") or [])}
         text = f"{issue.get('title') or ''}\n{issue.get('body') or ''}"
-        auto = (author == OWNER or "ai:approved" in labels) \
-            and not triage.detect_injection(text) \
+        auto = not triage.detect_injection(text) \
             and not (labels & {"security", "invalid", "security:prompt-injection"})
         packet = dump_dir / f"issue-{issue['number']}.md"
         packet.write_text(

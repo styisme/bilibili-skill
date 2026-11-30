@@ -65,8 +65,8 @@ OWNER = "styisme"
 LABELS = {
     "automerge": ("0e8a16", "Dependabot action bump; CI green and diff verified"),
     "ai-review": ("1d76db", "Owner PR queued for AI code review"),
-    "ai:candidate": ("c2e0c6", "Issue candidate; maintainer can mark ai:approved"),
-    "ai:approved": ("0e8a16", "Owner-approved for AI implementation"),
+    "ai:candidate": ("c2e0c6", "Issue needs more info or human decision"),
+    "ai:approved": ("0e8a16", "Queued for AI implementation"),
     "ai:changes": ("d93f0b", "AI implementation requested changes or failed checks"),
     "ai:merged": ("5319e7", "AI-reviewed PR merged"),
     "needs-review": ("fbca04", "Needs human review"),
@@ -156,7 +156,7 @@ def issue_comment(label: str, auto_code: bool = False, candidate: bool = False) 
     if auto_code:
         body += " 已进入 AI 自动修复队列：会开分支、跑测试、开 PR，门禁通过后合并。"
     elif candidate:
-        body += " 已进入候选；维护者加上 `ai:approved` 后由 AI 处理。"
+        body += " 已进入候选；信息不足或需要人工决策，暂不自动改代码。"
     return f"{MARKER}\n{body}"
 
 
@@ -298,24 +298,18 @@ def handle_pr(pr: dict, execute: bool) -> dict:
             result["action"] = "labeled"
         return result
 
-    owner = author == OWNER
     doc_only = bool(files) and all(f.lower().endswith((".md", ".txt")) for f in files)
     if doc_only:
-        result.update(decision="ai-review" if owner else "needs-review",
-                      labels=["documentation"] + (["ai-review"] if owner else []),
+        result.update(decision="ai-review",
+                      labels=["documentation", "ai-review"],
                       reason="文档 PR")
     else:
-        result.update(decision="ai-review" if owner else "needs-review",
-                      labels=["ai-review"] if owner else ["needs-review"],
-                      reason="代码变更")
+        result.update(decision="ai-review", labels=["ai-review"], reason="代码变更")
     if execute:
         ensure_labels()
         add_labels(number, result["labels"])
         if not has_marker(number):
-            if owner:
-                comment_pr(number, f"{MARKER}\n已进入 AI 审查队列：AI 会看 diff、跑测试，并在门禁通过后合并。")
-            else:
-                comment_pr(number, f"{MARKER}\n外部 PR 只做 AI 预审和标签分流，不会自动合并，等待维护者处理。")
+            comment_pr(number, f"{MARKER}\n已进入 AI 审查队列：AI 会看 diff、跑测试，并在门禁通过后合并。")
         result["action"] = "labeled"
     return result
 
@@ -327,9 +321,7 @@ def handle_issue(issue: dict, execute: bool) -> dict:
     author = ((issue.get("user") or {}).get("login") or "").lower()
     current_labels = {x.get("name") for x in (issue.get("labels") or [])}
     label, action = classify_issue(title, body)
-    owner = author == OWNER
-    auto_code = (label in {"bug", "enhancement", "documentation"}
-                 and (owner or "ai:approved" in current_labels))
+    auto_code = label in {"bug", "enhancement", "documentation"}
     candidate = (label not in {"security", "invalid", "security:prompt-injection"}
                  and not auto_code)
     result = {"number": number, "decision": label, "action": "none",

@@ -1,6 +1,6 @@
 ---
 name: bilibili
-description: 查询并整理 B 站（bilibili / 哔哩哔哩）的公开数据与创作中心数据，并管理查询所需的登录态。适用于：查视频详情（BV/av 号解析、分P、cid）、播放地址与清晰度、字幕、TAG、相关推荐、在线人数、评论区（翻页/排序）、弹幕、搜索（视频/番剧/影视/直播/专栏/用户等分类搜索与综合搜索）、热搜、热门与排行榜、UP 主资料与投稿、粉丝数、关注列表、粉丝列表、观看历史、稍后再看、收藏夹列表、合集/视频系列、直播间状态与主播信息、番剧/影视剧集明细、用户动态、收藏夹、专栏正文、音频歌曲信息、WBI 签名与接口调试；也适用于查自己账号的创作中心数据（累计播放/粉丝/点赞、30 天趋势、单稿诊断对比、观众地域性别年龄画像、电磁力、稿件列表与审核状态、合集增删改、话题与分区查询、投稿上传与稿件编辑删除）；还适用于导入 PiliPlus/浏览器导出的账号 JSON、cookies.txt 或 Cookie 串来获得登录态，以及扫码登录、查看/清除当前登录态。当用户提到 B站/bilibili/哔哩哔哩/BV号/av号/UP主/番剧/直播/弹幕/评论区/热门榜/创作中心/投稿/合集/电磁力/粉丝画像，或给出 bilibili 账号导出文件（如 PiliPlus 的 account json）、要求"登录 B 站/扫码登录/导入这个账号/用我的账号查收藏夹""看我最近播放数据/粉丝画像/我的合集""把视频传到B站"，或要求"看某个视频的数据""这个 UP 主的投稿""这个直播开了吗"时使用。
+description: 查询并整理 B 站（bilibili / 哔哩哔哩）的公开数据与创作中心数据，并管理查询所需的登录态。适用于：查视频详情（BV/av 号解析、分P、cid）、播放地址与清晰度、字幕、TAG、相关推荐、在线人数、评论区（翻页/排序）、弹幕、搜索（视频/番剧/影视/直播/专栏/用户等分类搜索与综合搜索）、热搜、热门与排行榜、UP 主资料与投稿、粉丝数、关注列表、粉丝列表、观看历史、稍后再看、收藏夹列表、合集/视频系列及合集内视频、视频章节/看点、楼中楼回复、每日放送与番剧索引、直播分区与推荐、用户投稿音频、直播间状态与主播信息、番剧/影视剧集明细、用户动态、收藏夹、专栏正文、音频歌曲信息、WBI 签名与接口调试；也适用于查自己账号的创作中心数据（累计播放/粉丝/点赞、30 天趋势、单稿诊断对比、观众地域性别年龄画像、电磁力、稿件列表与审核状态、合集增删改、话题与分区查询、投稿上传与稿件编辑删除）；还适用于导入 PiliPlus/浏览器导出的账号 JSON、cookies.txt 或 Cookie 串来获得登录态，以及扫码登录、查看/清除当前登录态。当用户提到 B站/bilibili/哔哩哔哩/BV号/av号/UP主/番剧/直播/弹幕/评论区/热门榜/创作中心/投稿/合集/电磁力/粉丝画像，或给出 bilibili 账号导出文件（如 PiliPlus 的 account json）、要求"登录 B 站/扫码登录/导入这个账号/用我的账号查收藏夹""看我最近播放数据/粉丝画像/我的合集""把视频传到B站"，或要求"看某个视频的数据""这个 UP 主的投稿""这个直播开了吗"时使用。
 ---
 
 # B 站数据查询
@@ -107,6 +107,43 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" series 37737161 --ps 20
 
 注意：`history` 的 `max/business/view_at` 是链表式游标，直接把上一页返回的 `next` 原样回传即可；`-1` 的 `progress` 表示没有观看进度，不要当成时长。
 
+
+## 合集明细 / 章节 / 番剧 / 直播 / 音频
+
+这组同样是只读命令，全部只发 GET，不需要 csrf，也不会产生费用。
+
+```bash
+# 合集/视频列表里的视频明细：先 series 拿 season_id / series_id，再进来
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" collection-videos 587216 --ps 20
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" collection-videos 4495118 --type series --mid 37737161 --ps 20
+
+# 视频章节/看点（没给 cid 自动取第 1P；没有章节会返回 count=0 和 note）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" chapters BV1xx411c7mD
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" chapters BV1xx411c7mD --cid 123
+
+# 楼中楼：root 是 comments 输出里的 rpid，单页最多 20 条
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" replies BV1xx411c7mD --root 122761981248
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" replies --oid 343807541 --root 122761981248 --type 1
+
+# 每日放送：types 1番剧 3电影 4国创，可逗号分隔；before/after 只能 0-7
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" bangumi-timeline --types 1,4 --after 6
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" bangumi-timeline --types 3 --before 1 --after 2
+
+# 番剧索引：按年份/地区/完结状态筛选，返回的 season_id 直接喂给 bangumi
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" bangumi-index --season-type 1 --year "[2025,2026)" --ps 10
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" bangumi-index --season-type 4 --area 1,6,7 --is-finish 1
+
+# 直播分区 / 推荐
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-areas
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-areas --parent 1
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-recommend --limit 10
+
+# 用户投稿音频（返回的 sid 可直接给 audio）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" user-audios 37737161 --order 1 --ps 10
+```
+
+区分「合集」和「系列」：合集有 `season_id`，用 `collection-videos <season_id>`；系列有 `series_id`，用 `collection-videos <series_id> --type series --mid <mid>`。系列接口必须传真实 mid，合集可以省略。
+
 ## 创作中心
 
 `member.bilibili.com` / `api.bilibili.com/studio` 下的接口，全部要 Cookie；写操作（创建/编辑/删除/上传）还必须带 `bili_jct` 作为 csrf。共 34 个命令：21 个只读、13 个写。
@@ -212,6 +249,8 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `related <id>` | 相关推荐 | `--limit` |
 | `online <id>` | 同时在线人数 | `--cid`（不传会自动补） |
 | `comments <id>` | 评论区，游标翻页 | `--pn` `--sort 0时间/1热度` `--type` `--oid` |
+| `replies <id>` | 楼中楼回复（按根评论 rpid） | `--root` `--oid` `--type` `--pn` `--ps` |
+| `chapters <id>` | 视频章节/看点 | `--cid` |
 | `danmaku <id>` | 弹幕（时间轴+文本） | `--cid` `--limit` |
 | `search <kw>` | 分类搜索 | `--type video/media_bangumi/media_ft/live/live_room/live_user/article/topic/bili_user/photo` `--page` `--order` |
 | `search-all <kw>` | 综合搜索（各分区概览） | `--limit` |
@@ -220,12 +259,18 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `ranking` | 排行榜 | `--rid`(分区 tid，0=全站) `--type all/rookie/origin` |
 | `user <mid>` | 用户空间信息（等级/粉丝/签名/认证） | — |
 | `user-videos <mid>` | 投稿列表 | `--pn` `--ps` `--order pubdate/click/stow` `--keyword` |
+| `collection-videos <id>` | 合集/系列内视频明细 | `--type season/series` `--mid` `--pn` `--ps` |
 | `user-stat <mid>` | 粉丝/关注/总播放 | — |
 | `live <room_id>` | 直播间状态+主播信息 | 支持短号 |
+| `live-areas` | 直播分区列表 | `--parent` |
+| `live-recommend` | 直播首页推荐 | `--limit` `--platform` |
 | `bangumi --season-id <ssid>` / `--ep-id <epid>` | 番剧/影视剧集明细 | — |
+| `bangumi-timeline` | 每日放送时间线 | `--types 1,3,4` `--before` `--after` |
+| `bangumi-index` | 番剧/影视索引（年份/地区/状态） | `--season-type` `--year` `--area` `--is-finish` `--order` |
 | `dynamic <mid>` | 用户动态 | `--offset` 翻页游标 |
 | `fav <media_id>` | 收藏夹内容（需 Cookie） | `--pn` `--ps`(1-20) |
 | `article <cvid>` | 专栏文章 | `--content` 附带正文文本 |
+| `user-audios <mid>` | 用户投稿音频列表 | `--pn` `--ps` `--order` |
 | `audio <auid>` | 音频歌曲信息（需 Cookie） | — |
 | `login-import <file>` | 导入登录态（PiliPlus/浏览器 JSON、cookies.txt、k=v 串） | `--mid` 多账号选一个 |
 | `login-qr` | 扫码登录：生成二维码 PNG | `--png` 自定义路径 `--wait` 原地等扫码 |

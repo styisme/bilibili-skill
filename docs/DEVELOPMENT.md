@@ -42,7 +42,7 @@ python -X utf8 scripts/bili.py creator-season-create --title "测试合集" --co
 | --- | --- | --- |
 | 编译 | `py_compile` | 语法、缩进、f-string 拼装 |
 | 单元测试 | `python -m unittest discover -s tests` | 账号解析、BV/av 解析、时间/时长格式化、WBI 签名、csrf 打码、dry-run 不发请求、子命令数量 |
-| 入口 | `--version` / `--help` | 参数装配、68 个子命令是否都注册上 |
+| 入口 | `--version` / `--help` | 参数装配、76 个子命令是否都注册上 |
 | 版本 | CI 脚本 | CHANGELOG 与 `VERSION` 是否一致 |
 | 技能格式 | CI 脚本 | `SKILL.md` frontmatter 的 `name` / `description` 是否存在 |
 | 安装 | CI `pip install .` | `pyproject` 元数据、console script、模块可导入 |

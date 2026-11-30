@@ -170,7 +170,7 @@ class CliSurfaceTest(unittest.TestCase):
     def test_subcommand_count(self):
         parser = bili.build_parser()
         # argparse 私有结构，只在测试里摸一次；数量变了说明命令表被误改
-        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 68)
+        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 76)
 
 
 class RelationHistoryTest(unittest.TestCase):
@@ -215,6 +215,60 @@ class RelationHistoryTest(unittest.TestCase):
         self.assertEqual(out["url"], "https://space.bilibili.com/42/channels/collection/10")
         out2 = bili.norm_series_item({"meta": {"series_id": 11, "name": "系列"}}, 42)
         self.assertEqual(out2["url"], "https://space.bilibili.com/42/channels/series/11")
+
+
+class MoreReadOnlyTest(unittest.TestCase):
+    def test_collection_archive(self):
+        out = bili.norm_collection_archive({
+            "bvid": "BV1xx411c7mD", "aid": 1, "title": "t", "pic": "c", "duration": 65,
+            "pubdate": 0, "stat": {"view": 7, "danmaku": 2}, "interactive_video": False,
+        })
+        self.assertEqual(out["duration_str"], "1:05")
+        self.assertEqual(out["view"], 7)
+        self.assertEqual(out["url"], "https://www.bilibili.com/video/BV1xx411c7mD")
+        self.assertFalse(out["interactive"])
+
+    def test_view_point(self):
+        out = bili.norm_view_point({"from": 0, "to": 65, "content": "开场", "img_x": 1, "img_y": 2})
+        self.assertEqual(out["from_str"], "0:00")
+        self.assertEqual(out["to_str"], "1:05")
+
+    def test_bangumi_index_item(self):
+        out = bili.norm_bangumi_index_item({
+            "season_id": 10, "media_id": 20, "title": "番", "score": "9.9",
+            "season_type": 1, "link": "https://www.bilibili.com/bangumi/play/ss10",
+        })
+        self.assertEqual(out["type_name"], "番剧")
+        self.assertEqual(out["url"], "https://www.bilibili.com/bangumi/play/ss10")
+
+    def test_timeline_episode(self):
+        out = bili.norm_timeline_episode({
+            "season_id": 10, "episode_id": 99, "title": "第1话", "pub_index": "第1话",
+            "ep_cover": "c", "cover": "old", "published": 1, "delay": 0,
+        })
+        self.assertEqual(out["cover"], "c")
+        self.assertEqual(out["url"], "https://www.bilibili.com/bangumi/play/ep99")
+        self.assertFalse(out["delay"])
+
+    def test_live_area(self):
+        out = bili.norm_live_area({"id": 1, "name": "娱乐", "list": [
+            {"id": 21, "name": "唱见", "parent_id": 1, "pic": "p"},
+        ]})
+        self.assertEqual(out["children"][0]["id"], "21")
+        self.assertEqual(out["count"], 1)
+
+    def test_live_room_prefers_keyframe(self):
+        out = bili.norm_live_room({"roomid": 5, "title": "t", "uname": "up",
+                                   "keyframe": "k", "cover": "c", "online": 10})
+        self.assertEqual(out["cover"], "k")
+        self.assertEqual(out["url"], "https://live.bilibili.com/5")
+
+    def test_audio_item(self):
+        out = bili.norm_audio_item({"id": 7, "title": "歌", "uname": "up", "duration": 65,
+                                    "passtime": 0})
+        self.assertEqual(out["sid"], 7)
+        self.assertEqual(out["duration_str"], "1:05")
+        self.assertEqual(out["url"], "https://www.bilibili.com/audio/au7")
 
 
 if __name__ == "__main__":

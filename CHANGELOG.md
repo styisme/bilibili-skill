@@ -5,6 +5,33 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.3.0] - 2026-11-30
+
+第二批只读命令：补齐“合集内视频、章节、楼中楼、番剧索引/时间线、直播分区/推荐、用户音频”。全部只发 GET，不写数据、不触发付费。
+
+### Added
+
+- `collection-videos`：合集/视频列表内的视频明细（合集 `seasons_archives_list`；系列 `series/archives`，系列需 `--mid`）
+- `chapters`：视频章节/看点（`x/player/v2` 的 `view_points`），不传 cid 自动取第 1P
+- `replies`：楼中楼回复（`x/v2/reply/reply`），按根评论 rpid 取回复
+- `bangumi-timeline`：每日放送（`pgc/web/timeline`），支持番剧/电影/国创，前后 0-7 天
+- `bangumi-index`：番剧/影视索引（`pgc/season/index/result`），支持年份、地区、完结状态、季度、排序
+- `live-areas`：直播分区列表（`room/v1/Area/getList`），可用 `--parent` 只看一个父分区
+- `live-recommend`：直播首页推荐（`xlive/web-interface/v1/webMain/getMoreRecList`）
+- `user-audios`：用户投稿音频列表（`audio/music-service/web/song/upper`）
+- 新增 7 个离线单测，覆盖合集条目、章节、番剧索引/时间线、直播分区/房间、音频字段归一化
+
+### Changed
+
+- 版本号 0.2.0 → 0.3.0；命令总数 68 → 76，公开数据命令 29 → 37
+- 修正端点表里把 `seasons_archives_list` 当成“合集/系列列表”的错误，拆成合集明细、系列列表、系列明细三行
+
+### Notes
+
+- 公开实测：`collection-videos` 合集 10 条/系列 3 条、`bangumi-timeline` 番剧+国创、`bangumi-index` 番剧 284 部、`live-areas` 全量分区、`live-recommend` 正常返回、`user-audios` 空账号返回 0
+- `replies` 单页最多 20 条，`comments` 输出里的 `rpid` 直接作为 `--root`
+- 以上均未使用写接口；不需要 csrf，也不会产生任何费用
+
 ## [0.2.0] - 2026-11-29
 
 新增 6 个只读命令，把“关系 / 历史 / 稍后再看 / 收藏夹列表 / 合集系列”这几块补上；全部只发 GET，不需要 csrf，也不会触发任何付费操作。

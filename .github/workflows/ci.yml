@@ -65,8 +65,8 @@ jobs:
           spec.loader.exec_module(mod)
           parser = mod.build_parser()
           sub = parser._subparsers._group_actions[0].choices
-          if len(sub) != 68:
-              sys.exit(f'子命令数量应为 68，实际 {len(sub)}')
+          if len(sub) != 76:
+              sys.exit(f'子命令数量应为 76，实际 {len(sub)}')
           print(f'subcommands {len(sub)} OK')
           PY
 

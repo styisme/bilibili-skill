@@ -22,9 +22,11 @@
 | 视频状态数（播放/弹幕等） | GET | `api.bilibili.com/x/web-interface/archive/stat` | 无 | bvid / aid | video/status_number.md |
 | 视频快照（预览图） | GET | `api.bilibili.com/x/player/videoshot` | 无 | bvid + cid, index | video/snapshot.md |
 | AI 总结 | GET | `api.bilibili.com/x/web-interface/view/conclusion/get` | WBI+Cookie | bvid, cid, up_mid | video/summary.md |
-| 视频合集/系列列表 | GET | `api.bilibili.com/x/polymer/web-space/seasons_archives_list` | 需 Referer | mid, season_id, page_num | video/collection.md |
-| 系列全部视频 | GET | `api.bilibili.com/x/polymer/web-space/seasons_series_list` | 无 | mid, page_num, page_size | video/collection.md |
+| 合集/系列列表（`series`） | GET | `api.bilibili.com/x/polymer/web-space/seasons_series_list` | 无 | mid, page_num, page_size | video/collection.md |
+| 合集视频明细（`collection-videos`） | GET | `api.bilibili.com/x/polymer/web-space/seasons_archives_list` | 需 Referer | mid(可 0), season_id, page_num | video/collection.md |
+| 系列视频明细（`collection-videos --type series`） | GET | `api.bilibili.com/x/series/archives` | 无 | mid(必填), series_id, pn, ps | video/collection.md |
 | 按关键词找 UP 视频（**低风控**） | GET | `api.bilibili.com/x/series/recArchivesByKeywords` | 无 | mid, keywords, ps, pn, orderby | video/collection.md |
+| 视频章节/看点（`chapters`） | GET | `api.bilibili.com/x/player/v2` | 无 | bvid/aid + cid | video/player.md |
 | 互动视频模块 | GET | `api.bilibili.com/x/stein/edgeinfo_v2` | Cookie | bvid, cid, edge_id | video/interact_video.md |
 | 视频分区 tid 表 | — | — | — | — | video/video_zone.md |
 | 视频分区 tid 表（v2） | — | — | — | — | video/video_zone_v2.md |
@@ -164,6 +166,7 @@
 | 专栏基本信息 | GET | `api.bilibili.com/x/article/viewinfo` | 无 | id | article/info.md |
 | 专栏卡片 | GET | `api.bilibili.com/x/article/cards` | 无 | ids | article/card.md |
 | 文集信息 | GET | `api.bilibili.com/x/article/list/web/articles` | 无 | id | article/articles.md |
+| 用户投稿音频列表（`user-audios`） | GET | `api.bilibili.com/audio/music-service/web/song/upper` | 无 | mid, pn, ps, order | user/space.md |
 | 音频歌曲信息 | GET | `www.bilibili.com/audio/music-service-c/web/song/info` | Cookie | sid(auid) | audio/info.md |
 | 音频歌词 | GET | `www.bilibili.com/audio/music-service-c/web/song/lyric` | 无 | sid | audio/info.md |
 | 音频流地址 | GET | `www.bilibili.com/audio/music-service-c/web/url` | Cookie | sid, quality | audio/musicstream_url.md |

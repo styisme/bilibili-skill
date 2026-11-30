@@ -352,8 +352,9 @@ def main() -> int:
             raise RuntimeError("工作区不干净，拒绝自动提交；请先处理未提交改动")
         (pathlib.Path("/tmp/_upstream_old_catalog.py")).write_text(
             render_catalog(old_rows), encoding="utf-8")
+        today = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date().isoformat()
         applied = apply_changes(root, rows, fetched, old_rows, added, changed,
-                                dt.date.today().isoformat(),
+                                today,
                                 pathlib.Path(args.installed_skill))
         result.update({"version_before": applied["old_version"],
                        "version_after": applied["new_version"],

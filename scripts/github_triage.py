@@ -60,8 +60,15 @@ DOCS_RE = re.compile(r"文档|readme|typo|错别字|说明|注释", re.I)
 QUESTION_RE = re.compile(r"怎么|如何|请问|求助|咨询|help|question", re.I)
 SECURITY_RE = re.compile(r"安全|漏洞|泄露|越权|注入|xss|csrf|token|cookie|密钥|secret", re.I)
 
+OWNER = "styisme"
+
 LABELS = {
     "automerge": ("0e8a16", "Dependabot action bump; CI green and diff verified"),
+    "ai-review": ("1d76db", "Owner PR queued for AI code review"),
+    "ai:candidate": ("c2e0c6", "Issue candidate; maintainer can mark ai:approved"),
+    "ai:approved": ("0e8a16", "Owner-approved for AI implementation"),
+    "ai:changes": ("d93f0b", "AI implementation requested changes or failed checks"),
+    "ai:merged": ("5319e7", "AI-reviewed PR merged"),
     "needs-review": ("fbca04", "Needs human review"),
     "needs-info": ("d4c5f9", "More reproduction details needed"),
     "security": ("b60205", "Security-related; handle privately"),
@@ -135,7 +142,7 @@ def classify_issue(title: str, body: str) -> tuple[str, str]:
     return "needs-info", "comment"
 
 
-def issue_comment(label: str) -> str:
+def issue_comment(label: str, auto_code: bool = False, candidate: bool = False) -> str:
     body = {
         "bug": "已自动标记为 `bug`。请补充运行环境、实际命令、完整报错和复现步骤；缺少这些信息时无法定位。",
         "enhancement": "已记录为功能建议（`enhancement`），会按维护优先级评估。",
@@ -146,6 +153,10 @@ def issue_comment(label: str) -> str:
         "needs-info": "需要更多信息才能处理。请补充版本、运行命令、完整报错和复现步骤。",
         "invalid": "本内容被判定为广告/垃圾信息，已关闭。",
     }.get(label, "已自动分流，等待人工处理。")
+    if auto_code:
+        body += " 已进入 AI 自动修复队列：会开分支、跑测试、开 PR，门禁通过后合并。"
+    elif candidate:
+        body += " 已进入候选；维护者加上 `ai:approved` 后由 AI 处理。"
     return f"{MARKER}\n{body}"
 
 
@@ -287,16 +298,24 @@ def handle_pr(pr: dict, execute: bool) -> dict:
             result["action"] = "labeled"
         return result
 
+    owner = author == OWNER
     doc_only = bool(files) and all(f.lower().endswith((".md", ".txt")) for f in files)
     if doc_only:
-        result.update(decision="needs-review", labels=["documentation"], reason="文档 PR，需人工核对内容")
+        result.update(decision="ai-review" if owner else "needs-review",
+                      labels=["documentation"] + (["ai-review"] if owner else []),
+                      reason="文档 PR")
     else:
-        result.update(decision="needs-review", labels=["needs-review"], reason="代码变更需人工审核")
+        result.update(decision="ai-review" if owner else "needs-review",
+                      labels=["ai-review"] if owner else ["needs-review"],
+                      reason="代码变更")
     if execute:
         ensure_labels()
         add_labels(number, result["labels"])
         if not has_marker(number):
-            comment_pr(number, f"{MARKER}\n已标记为 {result['labels'][0]}，等待人工审核。")
+            if owner:
+                comment_pr(number, f"{MARKER}\n已进入 AI 审查队列：AI 会看 diff、跑测试，并在门禁通过后合并。")
+            else:
+                comment_pr(number, f"{MARKER}\n外部 PR 只做 AI 预审和标签分流，不会自动合并，等待维护者处理。")
         result["action"] = "labeled"
     return result
 
@@ -305,18 +324,31 @@ def handle_issue(issue: dict, execute: bool) -> dict:
     number = issue["number"]
     title = issue.get("title") or ""
     body = issue.get("body") or ""
+    author = ((issue.get("user") or {}).get("login") or "").lower()
+    current_labels = {x.get("name") for x in (issue.get("labels") or [])}
     label, action = classify_issue(title, body)
-    result = {"number": number, "decision": label, "action": "none"}
+    owner = author == OWNER
+    auto_code = (label in {"bug", "enhancement", "documentation"}
+                 and (owner or "ai:approved" in current_labels))
+    candidate = (label not in {"security", "invalid", "security:prompt-injection"}
+                 and not auto_code)
+    result = {"number": number, "decision": label, "action": "none",
+              "auto_code": auto_code, "candidate": candidate}
     if execute:
         ensure_labels()
-        add_labels(number, [label])
+        labels = [label]
+        if auto_code:
+            labels.append("ai:approved")
+        elif candidate:
+            labels.append("ai:candidate")
+        add_labels(number, labels)
         if action == "close":
             close_issue(number)
             if not has_marker(number):
                 comment(number, issue_comment(label))
             result["action"] = "closed"
         elif action == "comment" and not has_marker(number):
-            comment(number, issue_comment(label))
+            comment(number, issue_comment(label, auto_code=auto_code, candidate=candidate))
             result["action"] = "labeled+comment"
         else:
             result["action"] = "labeled"

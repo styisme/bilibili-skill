@@ -170,7 +170,7 @@ class CliSurfaceTest(unittest.TestCase):
     def test_subcommand_count(self):
         parser = bili.build_parser()
         # argparse 私有结构，只在测试里摸一次；数量变了说明命令表被误改
-        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 76)
+        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 102)
 
 
 class RelationHistoryTest(unittest.TestCase):
@@ -269,6 +269,41 @@ class MoreReadOnlyTest(unittest.TestCase):
         self.assertEqual(out["sid"], 7)
         self.assertEqual(out["duration_str"], "1:05")
         self.assertEqual(out["url"], "https://www.bilibili.com/audio/au7")
+
+
+class RemainingReadOnlyTest(unittest.TestCase):
+    def test_get_data_falls_back_to_result(self):
+        class FakeClient:
+            @staticmethod
+            def get_json(url, params=None, wbi=False, raw_response=False):
+                return {"result": {"main_section": {"episodes": [1]}}}
+
+        data, body = bili._get_data(FakeClient(), "https://example.com")
+        self.assertEqual(data["main_section"]["episodes"], [1])
+        self.assertIn("result", body)
+
+    def test_article_item(self):
+        out = bili.norm_article_item({
+            "id": 123, "title": "<em>标题</em>", "summary": "摘要",
+            "author": {"mid": 7, "name": "up"}, "stats": {"view": 9, "like": 2},
+            "publish_time": 0,
+        })
+        self.assertEqual(out["title"], "标题")
+        self.assertEqual(out["url"], "https://www.bilibili.com/read/cv123")
+        self.assertEqual(out["mid"], 7)
+
+    def test_live_status_item(self):
+        out = bili.norm_live_status_item({
+            "room_id": 5, "uid": 7, "title": "t", "area_name": "唱见",
+            "online": 10, "live_status": 1, "live_time": 0,
+        })
+        self.assertEqual(out["live_status_text"], "直播中")
+        self.assertEqual(out["url"], "https://live.bilibili.com/5")
+
+    def test_list_out_limit(self):
+        out = bili._list_out([{"a": 1}, {"a": 2}], lambda x: x, limit=1)
+        self.assertEqual(out["count"], 1)
+        self.assertEqual(out["items"], [{"a": 1}])
 
 
 if __name__ == "__main__":

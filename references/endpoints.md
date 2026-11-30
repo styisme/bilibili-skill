@@ -9,23 +9,23 @@
 | 用途 | 方法 | URL | 鉴权 | 关键参数 | 上游 |
 |---|---|---|---|---|---|
 | 视频详情 | GET | `api.bilibili.com/x/web-interface/wbi/view` | WBI | bvid / aid | video/info.md |
-| 视频超详情（含UP、推荐、热评） | GET | `api.bilibili.com/x/web-interface/view/detail` | WBI/Cookie | bvid / aid | video/info.md |
-| 视频简介 | GET | `api.bilibili.com/x/web-interface/archive/desc` | 无 | bvid / aid | video/info.md |
+| 视频超详情（含UP、推荐、热评，`video-detail`） | GET | `api.bilibili.com/x/web-interface/view/detail` | WBI/Cookie | bvid / aid | video/info.md |
+| 视频简介（`video-desc`） | GET | `api.bilibili.com/x/web-interface/archive/desc` | 无 | bvid / aid | video/info.md |
 | 分P列表（bvid→cid） | GET | `api.bilibili.com/x/player/pagelist` | 无 | bvid / aid | video/info.md |
 | 播放地址（DASH/MP4） | GET | `api.bilibili.com/x/player/wbi/playurl` | WBI+Cookie | bvid, cid, qn, fnval, fnver, fourk | video/videostream_url.md |
 | web 播放器信息（字幕/互动/进度） | GET | `api.bilibili.com/x/player/wbi/v2` | WBI | bvid, cid | video/player.md |
 | 视频 TAG（新） | GET | `api.bilibili.com/x/web-interface/view/detail/tag` | Cookie | bvid / aid, cid(可) | video/tags.md |
 | 视频 TAG（旧） | GET | `api.bilibili.com/x/tag/archive/tags` | 无 | bvid / aid | video/tags.md |
 | 相关推荐 | GET | `api.bilibili.com/x/web-interface/archive/related` | 无 | bvid / aid | video/recommend.md |
-| 首页推荐流 | GET | `api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd` | WBI | ps, fresh_idx | video/recommend.md |
+| 首页推荐流（`recommend-feed`） | GET | `api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd` | WBI | ps, fresh_idx | video/recommend.md |
 | 在线人数 | GET | `api.bilibili.com/x/player/online/total` | 无 | bvid + cid | video/online.md |
-| 视频状态数（播放/弹幕等） | GET | `api.bilibili.com/x/web-interface/archive/stat` | 无 | bvid / aid | video/status_number.md |
-| 视频快照（预览图） | GET | `api.bilibili.com/x/player/videoshot` | 无 | bvid + cid, index | video/snapshot.md |
+| ~~视频状态数（播放/弹幕等）~~ | GET | `api.bilibili.com/x/web-interface/archive/stat` | 无 | bvid / aid | 实测 404（2026-11-30），未封装 |
+| 视频快照（预览图，`video-shot`） | GET | `api.bilibili.com/x/player/videoshot` | 无 | bvid + cid, index | video/snapshot.md |
 | AI 总结 | GET | `api.bilibili.com/x/web-interface/view/conclusion/get` | WBI+Cookie | bvid, cid, up_mid | video/summary.md |
 | 合集/系列列表（`series`） | GET | `api.bilibili.com/x/polymer/web-space/seasons_series_list` | 无 | mid, page_num, page_size | video/collection.md |
 | 合集视频明细（`collection-videos`） | GET | `api.bilibili.com/x/polymer/web-space/seasons_archives_list` | 需 Referer | mid(可 0), season_id, page_num | video/collection.md |
 | 系列视频明细（`collection-videos --type series`） | GET | `api.bilibili.com/x/series/archives` | 无 | mid(必填), series_id, pn, ps | video/collection.md |
-| 按关键词找 UP 视频（**低风控**） | GET | `api.bilibili.com/x/series/recArchivesByKeywords` | 无 | mid, keywords, ps, pn, orderby | video/collection.md |
+| 按关键词找 UP 视频（**低风控**，`rec-archives`） | GET | `api.bilibili.com/x/series/recArchivesByKeywords` | 无 | mid, keywords, ps, pn, orderby | video/collection.md |
 | 视频章节/看点（`chapters`） | GET | `api.bilibili.com/x/player/v2` | 无 | bvid/aid + cid | video/player.md |
 | 互动视频模块 | GET | `api.bilibili.com/x/stein/edgeinfo_v2` | Cookie | bvid, cid, edge_id | video/interact_video.md |
 | 视频分区 tid 表 | — | — | — | — | video/video_zone.md |
@@ -54,9 +54,9 @@
 | 评论区（翻页，未登录常返空） | GET | `api.bilibili.com/x/v2/reply` | Cookie | type, oid, pn, ps, sort | comment/list.md |
 | 某条评论的回复 | GET | `api.bilibili.com/x/v2/reply/reply` | 无 | type, oid, root, pn, ps | comment/list.md |
 | 评论对话树 | GET | `api.bilibili.com/x/v2/reply/dialog/cursor` | Cookie | type, oid, root, dialog_id | comment/list.md |
-| 热评 | GET | `api.bilibili.com/x/v2/reply/hot` | 无 | type, oid | comment/list.md |
-| 单条评论信息 | GET | `api.bilibili.com/x/v2/reply/info` | 无 | type, oid, rpid | comment/list.md |
-| 评论总数 | GET | `api.bilibili.com/x/v2/reply/count` | 无 | type, oid | comment/list.md |
+| ~~热评~~ | GET | `api.bilibili.com/x/v2/reply/hot` | 无 | type, oid | 实测 data 为空，未封装 |
+| ~~单条评论信息~~ | GET | `api.bilibili.com/x/v2/reply/info` | 无 | type, oid, rpid | 实测 data:null，未封装 |
+| 评论总数（`comment-count`） | GET | `api.bilibili.com/x/v2/reply/count` | 无 | type, oid | comment/list.md |
 | 评论区类型码表 | — | — | — | — | comment/readme.md |
 
 ## 搜索
@@ -65,8 +65,8 @@
 |---|---|---|---|---|---|
 | 综合搜索 | GET | `api.bilibili.com/x/web-interface/wbi/search/all/v2` | WBI+buvid3 | keyword | search/search_request.md |
 | 分类搜索 | GET | `api.bilibili.com/x/web-interface/wbi/search/type` | WBI+buvid3+Referer | search_type, keyword, page, order | search/search_request.md |
-| 搜索建议词 | GET | `s.search.bilibili.com/main/suggest` | 无 | term, main_ver | search/suggest.md |
-| 默认搜索词 | GET | `api.bilibili.com/x/web-interface/wbi/search/default` | WBI | — | search/hot.md |
+| 搜索建议词（`search-suggest`） | GET | `s.search.bilibili.com/main/suggest` | 无 | term, main_ver | search/suggest.md |
+| 默认搜索词（`search-default`） | GET | `api.bilibili.com/x/web-interface/wbi/search/default` | WBI | — | search/hot.md |
 | 热搜列表 | GET | `api.bilibili.com/x/web-interface/wbi/search/square` | WBI | limit(1-50) | search/hot.md |
 | 热搜（旧） | GET | `s.search.bilibili.com/main/hotword` | 无 | — | search/hot.md |
 | 搜索结果字段说明 | — | — | — | — | search/search_response.md |
@@ -77,21 +77,21 @@
 |---|---|---|---|---|---|
 | 热门视频 | GET | `api.bilibili.com/x/web-interface/popular` | 无 | pn, ps | video_ranking/popular.md |
 | 分区排行榜 | GET | `api.bilibili.com/x/web-interface/ranking/v2` | UA | rid, type | video_ranking/ranking.md |
-| 分区最新视频 | GET | `api.bilibili.com/x/web-interface/dynamic/region` | 无 | rid, pn, ps | video_ranking/dynamic.md |
-| 每周必看列表 | GET | `api.bilibili.com/x/web-interface/popular/series/list` | 无 | — | video_ranking/popular.md |
-| 每周必看某期 | GET | `api.bilibili.com/x/web-interface/popular/series/one` | 无 | number | video_ranking/popular.md |
-| 入站必刷 | GET | `api.bilibili.com/x/web-interface/popular/precious` | 无 | pn, ps | video_ranking/precious_videos.md |
+| ~~分区最新视频~~ | GET | `api.bilibili.com/x/web-interface/dynamic/region` | 无 | rid, pn, ps | 实测 -404，未封装 |
+| 每周必看列表（`weekly-list`） | GET | `api.bilibili.com/x/web-interface/popular/series/list` | 无 | — | video_ranking/popular.md |
+| 每周必看某期（`weekly-one`） | GET | `api.bilibili.com/x/web-interface/popular/series/one` | 无 | number | video_ranking/popular.md |
+| 入站必刷（`precious`） | GET | `api.bilibili.com/x/web-interface/popular/precious` | 无 | pn, ps | video_ranking/precious_videos.md |
 
 ## 用户
 
 | 用途 | 方法 | URL | 鉴权 | 关键参数 | 上游 |
 |---|---|---|---|---|---|
 | 空间信息（等级/粉丝/签名） | GET | `api.bilibili.com/x/space/wbi/acc/info` | WBI+Cookie≥3项 | mid, platform | user/info.md |
-| 名片信息 | GET | `api.bilibili.com/x/web-interface/card` | Cookie(可) | mid, photo | user/info.md |
+| 名片信息（`user-card`） | GET | `api.bilibili.com/x/web-interface/card` | Cookie(可) | mid, photo | user/info.md |
 | 登录用户自己信息 | GET | `api.bilibili.com/x/space/myinfo` | Cookie | — | user/info.md |
-| 批量用户名片 | GET | `api.bilibili.com/x/polymer/pc-electron/v1/user/cards` | 无 | uids(逗号分隔) | user/info.md |
+| ~~批量用户名片~~ | GET | `api.bilibili.com/x/polymer/pc-electron/v1/user/cards` | Cookie | uids(逗号分隔) | 无 Cookie 返 -101，未封装 |
 | 投稿列表 | GET | `api.bilibili.com/x/space/wbi/arc/search` | WBI（易 412） | mid, pn, ps, order, keyword | user/space.md |
-| 用户专栏列表 | GET | `api.bilibili.com/x/space/wbi/article` | WBI | mid, pn, ps | user/space.md |
+| 用户专栏列表（`user-articles`） | GET | `api.bilibili.com/x/space/wbi/article` | WBI | mid, pn, ps | user/space.md |
 | 用户收藏的视频收藏夹 | GET | `api.bilibili.com/x/v3/fav/folder/collected/list` | Cookie | up_mid, pn, ps | fav/info.md |
 | 关系状态数（粉丝/关注） | GET | `api.bilibili.com/x/relation/stat` | 无 | vmid | user/status_number.md |
 | UP 主总播放/总点赞 | GET | `api.bilibili.com/x/space/upstat` | Cookie | mid | user/status_number.md |
@@ -134,11 +134,11 @@
 | 用途 | 方法 | URL | 鉴权 | 关键参数 | 上游 |
 |---|---|---|---|---|---|
 | 直播间信息 | GET | `api.live.bilibili.com/room/v1/Room/get_info` | 无 | room_id（可短号） | live/info.md |
-| 房间初始化信息 | GET | `api.live.bilibili.com/room/v1/Room/room_init` | 无 | id（可短号） | live/info.md |
-| 主播信息 | GET | `api.live.bilibili.com/live_user/v1/Master/info` | 无 | uid | live/info.md |
-| 批量直播间状态 | GET | `api.live.bilibili.com/room/v1/Room/get_status_info_by_uids` | 无 | uids[] | live/info.md |
-| 直播流地址 | GET | `api.live.bilibili.com/room/v1/Room/playUrl` | 无 | cid, qn, platform | live/live_stream.md |
-| 直播间最近弹幕 | GET | `api.live.bilibili.com/xlive/web-room/v1/dM/gethistory` | 无 | roomid | live/danmaku.md |
+| 房间初始化信息（`live-init`） | GET | `api.live.bilibili.com/room/v1/Room/room_init` | 无 | id（可短号） | live/info.md |
+| 主播信息（`live-master`） | GET | `api.live.bilibili.com/live_user/v1/Master/info` | 无 | uid | live/info.md |
+| 批量直播间状态（`live-status`） | GET | `api.live.bilibili.com/room/v1/Room/get_status_info_by_uids` | 无 | uids[] | live/info.md |
+| 直播流地址（`live-playurl`） | GET | `api.live.bilibili.com/room/v1/Room/playUrl` | 无 | cid, qn, platform | live/live_stream.md |
+| 直播间最近弹幕（`live-danmaku-history`） | GET | `api.live.bilibili.com/xlive/web-room/v1/dM/gethistory` | 无 | roomid | live/danmaku.md |
 | 弹幕服务器认证/信息流 | GET | `api.live.bilibili.com/xlive/web-room/v1/index/getDanmuInfo` | Cookie | id | live/message_stream.md |
 | 直播分区列表 | GET | `api.live.bilibili.com/room/v1/Area/getList` | 无 | parent_area_id | live/live_area.md |
 | 直播推荐 | GET | `api.live.bilibili.com/xlive/web-interface/v1/webMain/getMoreRecList` | 无 | platform | live/recommend.md |
@@ -150,7 +150,7 @@
 | 用途 | 方法 | URL | 鉴权 | 关键参数 | 上游 |
 |---|---|---|---|---|---|
 | 剧集明细 | GET | `api.bilibili.com/pgc/view/web/season` | 无 | season_id 或 ep_id | bangumi/info.md |
-| 剧集分节 | GET | `api.bilibili.com/pgc/web/season/section` | Cookie | season_id | bangumi/info.md |
+| 剧集分节（`bangumi-section`） | GET | `api.bilibili.com/pgc/web/season/section` | 无 | season_id | bangumi/info.md |
 | 番剧时间线 | GET | `api.bilibili.com/pgc/web/timeline` | 无 | types, before, after | bangumi/timeline.md |
 | 剧集索引（按条件筛） | GET | `api.bilibili.com/pgc/season/index/result` | 无 | season_type, page, sort 等 | bangumi/season_index.md |
 | 番剧取流 | GET | `api.bilibili.com/pgc/player/web/playurl` | Cookie | ep_id/avid+cid, qn, fnval | bangumi/videostream_url.md |
@@ -163,17 +163,17 @@
 | 用途 | 方法 | URL | 鉴权 | 关键参数 | 上游 |
 |---|---|---|---|---|---|
 | 专栏正文 | GET | `api.bilibili.com/x/article/view` | UA | id(cvid) | article/view.md |
-| 专栏基本信息 | GET | `api.bilibili.com/x/article/viewinfo` | 无 | id | article/info.md |
-| 专栏卡片 | GET | `api.bilibili.com/x/article/cards` | 无 | ids | article/card.md |
-| 文集信息 | GET | `api.bilibili.com/x/article/list/web/articles` | 无 | id | article/articles.md |
+| 专栏基本信息（`article-info`） | GET | `api.bilibili.com/x/article/viewinfo` | 无 | id | article/info.md |
+| ~~专栏卡片~~ | GET | `api.bilibili.com/x/article/cards` | 无 | ids | 实测 -352，未封装 |
+| 文集信息（`article-list`） | GET | `api.bilibili.com/x/article/list/web/articles` | 无 | id | article/articles.md |
 | 用户投稿音频列表（`user-audios`） | GET | `api.bilibili.com/audio/music-service/web/song/upper` | 无 | mid, pn, ps, order | user/space.md |
 | 音频歌曲信息 | GET | `www.bilibili.com/audio/music-service-c/web/song/info` | Cookie | sid(auid) | audio/info.md |
-| 音频歌词 | GET | `www.bilibili.com/audio/music-service-c/web/song/lyric` | 无 | sid | audio/info.md |
+| 音频歌词（`audio-lyric`） | GET | `www.bilibili.com/audio/music-service-c/web/song/lyric` | 无 | sid | audio/info.md |
 | 音频流地址 | GET | `www.bilibili.com/audio/music-service-c/web/url` | Cookie | sid, quality | audio/musicstream_url.md |
-| 收藏夹元数据 | GET | `api.bilibili.com/x/v3/fav/folder/info` | Cookie | media_id | fav/info.md |
+| 收藏夹元数据（`fav-info`） | GET | `api.bilibili.com/x/v3/fav/folder/info` | Cookie | media_id | fav/info.md |
 | 用户全部收藏夹 | GET | `api.bilibili.com/x/v3/fav/folder/created/list-all` | Cookie | up_mid | fav/info.md |
 | 收藏夹内容 | GET | `api.bilibili.com/x/v3/fav/resource/list` | Cookie | media_id, **ps(必填)**, pn | fav/list.md |
-| 收藏夹全部 id | GET | `api.bilibili.com/x/v3/fav/resource/ids` | Cookie | media_id | fav/list.md |
+| 收藏夹全部 id（`fav-ids`） | GET | `api.bilibili.com/x/v3/fav/resource/ids` | Cookie | media_id | fav/list.md |
 | 观看历史 | GET | `api.bilibili.com/x/web-interface/history/cursor` | Cookie | max, view_at, business | historytoview/history.md |
 | 稍后再看列表 | GET | `api.bilibili.com/x/v2/history/toview` | Cookie | — | historytoview/toview.md |
 
@@ -222,12 +222,12 @@
 | 用途 | 方法 | URL | 鉴权 | 关键参数 | 上游 |
 |---|---|---|---|---|---|
 | 导航栏用户信息（WBI 口令来源） | GET | `api.bilibili.com/x/web-interface/nav` | Cookie(可) | — | login/login_info.md |
-| buvid3/buvid4 | GET | `api.bilibili.com/x/frontend/finger/spi` | 无 | — | misc/buvid3_4.md |
+| buvid3/buvid4（`buvid`） | GET | `api.bilibili.com/x/frontend/finger/spi` | 无 | — | misc/buvid3_4.md |
 | 仅 buvid3 | GET | `api.bilibili.com/x/web-frontend/getbuvid` | 无 | — | misc/buvid3_4.md |
 | bili_ticket | POST | `api.bilibili.com/bapis/bilibili.api.ticket.v1.Ticket/GenWebTicket` | 无 | key_id, hexsign, csrf | misc/sign/bili_ticket.md |
 | APP 签名 | — | — | — | appkey/appsec 见文档 | misc/sign/APP.md |
 | BV/av 互转算法 | — | — | — | — | misc/bvid_desc.md |
 | b23 短链生成 | GET | `api.bilibili.com/x/share/click` | 无 | bvid, oid | misc/b23tv.md |
-| 服务器时间戳 | GET | `api.bilibili.com/x/report/click/now` | 无 | — | misc/time_stamp.md |
+| 服务器时间戳（`server-time`） | GET | `api.bilibili.com/x/report/click/now` | 无 | — | misc/time_stamp.md |
 | 公共错误码 | — | — | — | — | misc/errcode.md |
 | 封面 avg_color 格式 | — | — | — | — | misc/picture.md |

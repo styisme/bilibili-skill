@@ -43,7 +43,7 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
@@ -1422,6 +1422,33 @@ def cmd_bangumi_index(c: BiliClient, a) -> dict:
     return out
 
 
+def cmd_bangumi_section(c: BiliClient, a) -> dict:
+    """番剧分节：正片、预告、花絮、访谈等分区及其剧集。"""
+    data, body = _get_data(c, f"{API}/pgc/web/season/section", {"season_id": a.season_id})
+    d = data or {}
+    main = d.get("main_section") or {}
+    rows = []
+    for ep in (main.get("episodes") or []):
+        rows.append(compact({
+            "ep_id": ep.get("id"), "aid": ep.get("aid"), "cid": ep.get("cid"),
+            "title": ep.get("title") or ep.get("long_title"),
+            "index": ep.get("index"), "cover": ep.get("cover"),
+            "duration": ep.get("duration"), "pub_time": ep.get("pub_time"),
+            "url": f"https://www.bilibili.com/bangumi/play/ep{ep.get('id')}" if ep.get("id") else None,
+        }))
+    sections = []
+    for sec in (d.get("section") or []):
+        eps = [compact({"ep_id": x.get("id"), "title": x.get("title") or x.get("long_title"),
+                        "cid": x.get("cid")}) for x in (sec.get("episodes") or [])]
+        sections.append(compact({"id": sec.get("id"), "title": sec.get("title"),
+                                 "count": len(eps), "episodes": eps}))
+    out = compact({"season_id": a.season_id, "main_count": len(rows), "main": rows,
+                   "sections": sections})
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
 def cmd_dynamic(c: BiliClient, a) -> dict:
     """用户空间动态。未登录时接口带 dm_img 系列风控，容易失败，故失败信息要讲清楚。"""
     params = {"host_mid": a.mid, "offset": a.offset,
@@ -1466,6 +1493,37 @@ def cmd_fav(c: BiliClient, a) -> dict:
     return compact({"media_id": a.media_id, "title": info.get("title"),
                     "media_count": info.get("media_count"), "has_more": d.get("has_more"),
                     "items": medias})
+
+
+def cmd_fav_info(c: BiliClient, a) -> dict:
+    """收藏夹元数据：标题、简介、创建者、内容数、是否私密。"""
+    data, body = _get_data(c, f"{API}/x/v3/fav/folder/info", {"media_id": a.media_id})
+    d = data or {}
+    upper = d.get("upper") or {}
+    out = compact({
+        "media_id": d.get("id") or a.media_id, "fid": d.get("fid"),
+        "title": d.get("title"), "cover": d.get("cover"),
+        "media_count": d.get("media_count"), "intro": d.get("intro"),
+        "owner": upper.get("name"), "owner_mid": upper.get("mid"),
+        "private": bool((d.get("attr") or 0) & 1),
+        "url": f"https://space.bilibili.com/{upper.get('mid')}/favlist?fid={d.get('fid')}"
+               if upper.get("mid") and d.get("fid") else None,
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_fav_ids(c: BiliClient, a) -> dict:
+    """收藏夹内全部对象的 id（只给 id，不拉详情，适合批量核对）。"""
+    data, body = _get_data(c, f"{API}/x/v3/fav/resource/ids", {"media_id": a.media_id})
+    rows = data or []
+    items = [compact({"id": x.get("id"), "type": x.get("type"), "bvid": x.get("bvid")})
+             for x in rows]
+    out = {"media_id": a.media_id, "count": len(items), "ids": items}
+    if a.raw:
+        out["raw"] = rows
+    return out
 
 
 def cmd_article(c: BiliClient, a) -> dict:
@@ -2269,6 +2327,401 @@ def cmd_login_qr(c: BiliClient, a) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- 第四批：剩余公开 GET 接口
+# 这批命令的共同点是“只发 GET、不写数据、不产生费用”。字段尽量保留原样，
+# 只把列表类结果裁到高频字段，避免一次输出几十 KB 的原始 JSON。
+
+def _get_data(c: BiliClient, url: str, params: dict | None = None, wbi: bool = False):
+    """取 data / result 字段；同时返回原始 body，方便 --raw 时原样附带。"""
+    body = c.get_json(url, params, wbi=wbi, raw_response=True)
+    data = body.get("data")
+    if data is None:
+        data = body.get("result")
+    return data, body
+
+
+def _list_out(items, fn, label="items", limit=None) -> dict:
+    rows = [fn(x) for x in (items or [])]
+    if limit:
+        rows = rows[:limit]
+    return {"count": len(rows), label: rows}
+
+
+def norm_article_item(x: dict) -> dict:
+    """专栏/文集条目：标题、作者、阅读/点赞/收藏、发布时间、链接。"""
+    author = x.get("author") or {}
+    stats = x.get("stats") or {}
+    cvid = x.get("id") or x.get("cvid")
+    return compact({
+        "cvid": cvid, "title": clean_html(x.get("title")),
+        "summary": clean_html(x.get("summary")),
+        "cover": x.get("banner_url") or x.get("image_url"),
+        "mid": author.get("mid") or x.get("mid"),
+        "author": author.get("name") or x.get("author_name"),
+        "view": stats.get("view") or x.get("view"),
+        "like": stats.get("like") or x.get("like"),
+        "favorite": stats.get("favorite") or x.get("favorite"),
+        "pub_time": x.get("publish_time") or x.get("ctime"),
+        "pub_time_str": ts_str(x.get("publish_time") or x.get("ctime")),
+        "url": f"https://www.bilibili.com/read/cv{cvid}" if cvid else None,
+    })
+
+
+def norm_live_status_item(x: dict) -> dict:
+    """直播间状态：房间号、主播、标题、分区、在线人数、开播状态。"""
+    status = x.get("live_status")
+    return compact({
+        "room_id": x.get("room_id"), "short_id": x.get("short_id"),
+        "uid": x.get("uid"), "title": x.get("title"),
+        "area": x.get("area_name"), "area_id": x.get("area_v2_id") or x.get("area"),
+        "parent_area": x.get("area_v2_parent_name"),
+        "online": x.get("online"), "live_status": status,
+        "live_status_text": {0: "未开播", 1: "直播中", 2: "轮播中"}.get(status),
+        "live_time": x.get("live_time"), "live_time_str": ts_str(x.get("live_time")) if x.get("live_time") else None,
+        "url": f"https://live.bilibili.com/{x.get('room_id')}" if x.get("room_id") else None,
+    })
+
+
+def cmd_video_detail(c: BiliClient, a) -> dict:
+    """视频超详情：视频本体 + UP 名片 + TAG + 热评 + 相关推荐，一次拿全。"""
+    data, body = _get_data(c, f"{API}/x/web-interface/view/detail",
+                           {**vid_param(a.id), "need_elec": 1})
+    view = data.get("View") or {}
+    out = norm_video(view)
+    card = (data.get("Card") or {}).get("card") or {}
+    if card:
+        out["up"] = compact({
+            "mid": card.get("mid"), "name": card.get("name"), "face": card.get("face"),
+            "sign": card.get("sign"), "fans": card.get("fans"),
+            "level": (card.get("level_info") or {}).get("current_level"),
+        })
+    tags = [compact({"tag_id": t.get("tag_id"), "name": t.get("tag_name")})
+            for t in (data.get("Tags") or [])]
+    replies = ((data.get("Reply") or {}).get("replies")) or []
+    out["tags"] = tags
+    out["hot_replies"] = [norm_comment(r) for r in replies[:5]]
+    out["related"] = [slim_item(x) for x in (data.get("Related") or [])[:10]]
+    if a.raw:
+        out["raw"] = data
+    return out
+
+
+def cmd_video_desc(c: BiliClient, a) -> dict:
+    data, body = _get_data(c, f"{API}/x/web-interface/archive/desc", vid_param(a.id))
+    desc = data.get("desc") if isinstance(data, dict) else data
+    out = {"desc": desc or ""}
+    if a.raw:
+        out["raw"] = body.get("data")
+    return out
+
+
+def cmd_video_shot(c: BiliClient, a) -> dict:
+    params = vid_param(a.id)
+    cid = a.cid
+    if not cid:
+        pages = c.view(a.id).get("pages") or []
+        if not pages:
+            raise BiliError(-404, "拿不到 cid：视频可能不存在")
+        cid = pages[0].get("cid")
+    params.update({"cid": cid, "index": a.index})
+    data, body = _get_data(c, f"{API}/x/player/videoshot", params)
+    d = data or {}
+    images = d.get("image") or []
+    out = compact({
+        "cid": cid, "count": len(images), "images": images,
+        "pvdata": d.get("pvdata"), "index": d.get("index"),
+        "grid": [d.get("img_x_len"), d.get("img_y_len"), d.get("img_x_size"), d.get("img_y_size")],
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_recommend_feed(c: BiliClient, a) -> dict:
+    """首页推荐流；WBI 接口，未登录也能拿到通用推荐。"""
+    data, body = _get_data(c, f"{API}/x/web-interface/wbi/index/top/feed/rcmd",
+                           {"ps": a.ps, "fresh_idx": a.fresh_idx, "fresh_type": 4,
+                            "web_location": 1430650}, wbi=True)
+    d = data or {}
+    items = []
+    for x in (d.get("item") or [])[:a.ps]:
+        owner = x.get("owner") or {}
+        stat = x.get("stat") or {}
+        items.append(compact({
+            "bvid": x.get("bvid"), "aid": x.get("id"), "goto": x.get("goto"),
+            "title": clean_html(x.get("title")), "cover": x.get("pic"),
+            "up": owner.get("name"), "mid": owner.get("mid"),
+            "duration": x.get("duration") or x.get("duraion"),
+            "view": stat.get("view"), "like": stat.get("like"),
+            "pub_time": x.get("pubdate"), "pub_time_str": ts_str(x.get("pubdate")),
+            "url": f"https://www.bilibili.com/video/{x.get('bvid')}" if x.get("bvid") else None,
+        }))
+    out = {"count": len(items), "items": items}
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_rec_archives(c: BiliClient, a) -> dict:
+    """按关键词在某个 UP 的稿件里找视频，低风控，适合替代容易 412 的投稿列表。"""
+    data, body = _get_data(c, f"{API}/x/series/recArchivesByKeywords",
+                           {"mid": a.mid, "keywords": a.keywords or "", "pn": a.pn,
+                            "ps": a.ps, "orderby": a.order})
+    d = data or {}
+    items = [slim_item(x) for x in (d.get("archives") or [])]
+    out = compact({"mid": a.mid, "page": d.get("page"), "count": len(items), "archives": items})
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_comment_count(c: BiliClient, a) -> dict:
+    oid = _resolve_aid(c, a.id) if a.id else a.oid
+    if not oid:
+        raise BiliError(-400, "需要视频 id，或用 --oid 指定评论区目标 id")
+    data, body = _get_data(c, f"{API}/x/v2/reply/count", {"type": a.type, "oid": oid})
+    out = {"oid": oid, "type": a.type, "count": (data or {}).get("count")}
+    if a.raw:
+        out["raw"] = data
+    return out
+
+
+def cmd_search_suggest(c: BiliClient, a) -> dict:
+    body = c.get_json("https://s.search.bilibili.com/main/suggest",
+                      {"term": a.keyword, "main_ver": "v1", "suggest_type": "accurate"},
+                      raw_response=True)
+    tags = (((body.get("result") or {}).get("tag")) or [])
+    items = [compact({"value": clean_html(x.get("value")), "name": clean_html(x.get("name"))})
+             for x in tags[:a.limit]]
+    return {"keyword": a.keyword, "count": len(items), "suggestions": items}
+
+
+def cmd_search_default(c: BiliClient, a) -> dict:
+    data, body = _get_data(c, f"{API}/x/web-interface/wbi/search/default", {}, wbi=True)
+    d = data or {}
+    out = compact({
+        "show_name": d.get("show_name"), "goto_type": d.get("goto_type"),
+        "goto_value": d.get("goto_value"), "url": d.get("url"),
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_weekly_list(c: BiliClient, a) -> dict:
+    data, body = _get_data(c, f"{API}/x/web-interface/popular/series/list")
+    rows = (data or {}).get("list") if isinstance(data, dict) else data
+    rows = rows or []
+    items = [compact({"number": x.get("number"), "subject": x.get("subject"),
+                      "name": x.get("name"), "status": x.get("status")}) for x in rows]
+    if a.limit:
+        items = items[:a.limit]
+    out = {"count": len(items), "list": items}
+    if a.raw:
+        out["raw"] = data
+    return out
+
+
+def cmd_weekly_one(c: BiliClient, a) -> dict:
+    data, body = _get_data(c, f"{API}/x/web-interface/popular/series/one", {"number": a.number})
+    d = data or {}
+    cfg = d.get("config") or {}
+    items = [slim_item(x) for x in (d.get("list") or [])]
+    if a.limit:
+        items = items[:a.limit]
+    out = compact({
+        "number": cfg.get("number") or a.number, "subject": cfg.get("subject"),
+        "start_time": cfg.get("stime"), "start_time_str": ts_str(cfg.get("stime")),
+        "end_time": cfg.get("etime"), "end_time_str": ts_str(cfg.get("etime")),
+        "count": len(items), "list": items,
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_precious(c: BiliClient, a) -> dict:
+    data, body = _get_data(c, f"{API}/x/web-interface/popular/precious")
+    d = data or {}
+    items = [norm_video(x) for x in (d.get("list") or [])]
+    if a.limit:
+        items = items[:a.limit]
+    out = compact({"title": d.get("title"), "explain": d.get("explain"),
+                   "media_id": d.get("media_id"), "count": len(items), "list": items})
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_user_card(c: BiliClient, a) -> dict:
+    data, body = _get_data(c, f"{API}/x/web-interface/card",
+                           {"mid": a.mid, "photo": "true" if a.photo else "false"})
+    d = data or {}
+    card = d.get("card") or {}
+    out = compact({
+        "mid": card.get("mid") or a.mid, "name": card.get("name"),
+        "face": card.get("face"), "sign": card.get("sign"), "sex": card.get("sex"),
+        "level": (card.get("level_info") or {}).get("current_level"),
+        "fans": d.get("follower") or card.get("fans"),
+        "following": d.get("following"), "archive_count": d.get("archive_count"),
+        "like": d.get("like_num"), "official": (card.get("Official") or {}).get("title"),
+        "url": f"https://space.bilibili.com/{a.mid}",
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_user_articles(c: BiliClient, a) -> dict:
+    data, body = _get_data(c, f"{API}/x/space/wbi/article",
+                           {"mid": a.mid, "pn": a.pn, "ps": a.ps, "sort": a.sort}, wbi=True)
+    d = data or {}
+    items = [norm_article_item(x) for x in (d.get("articles") or [])]
+    out = compact({"mid": a.mid, "total": d.get("count"), "count": len(items), "articles": items})
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_live_init(c: BiliClient, a) -> dict:
+    data, body = _get_data(c, f"{LIVE_API}/room/v1/Room/room_init", {"id": a.room_id})
+    d = data or {}
+    out = compact({
+        "room_id": d.get("room_id"), "short_id": d.get("short_id"), "uid": d.get("uid"),
+        "live_status": d.get("live_status"), "live_time": d.get("live_time"),
+        "live_time_str": ts_str(d.get("live_time")) if d.get("live_time") else None,
+        "encrypted": d.get("encrypted"), "is_sp": d.get("is_sp"),
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_live_master(c: BiliClient, a) -> dict:
+    data, body = _get_data(c, f"{LIVE_API}/live_user/v1/Master/info", {"uid": a.uid})
+    d = data or {}
+    info = d.get("info") or {}
+    out = compact({
+        "uid": info.get("uid") or a.uid, "name": info.get("uname"), "face": info.get("face"),
+        "gender": info.get("gender"), "fans": d.get("follower_num"),
+        "room_id": d.get("room_id"), "medal": d.get("medal_name"),
+        "level": ((d.get("exp") or {}).get("master_level") or {}).get("level"),
+        "official": (info.get("official_verify") or {}).get("desc"),
+        "url": f"https://space.bilibili.com/{a.uid}",
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_live_status(c: BiliClient, a) -> dict:
+    uids = [x.strip() for x in a.uids.split(",") if x.strip()]
+    if not uids:
+        raise BiliError(-400, "uids 不能为空，多个 mid 用逗号分隔")
+    data, body = _get_data(c, f"{LIVE_API}/room/v1/Room/get_status_info_by_uids",
+                           {"uids[]": uids})
+    d = data or {}
+    rooms = [norm_live_status_item(d.get(uid) or {}) for uid in uids]
+    rooms = [x for x in rooms if x]
+    out = {"count": len(rooms), "rooms": rooms}
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_live_playurl(c: BiliClient, a) -> dict:
+    data, body = _get_data(c, f"{LIVE_API}/room/v1/Room/playUrl",
+                           {"cid": a.cid, "platform": a.platform, "qn": a.qn})
+    d = data or {}
+    urls = [compact({"order": x.get("order"), "url": x.get("url"), "length": x.get("length")})
+            for x in (d.get("durl") or [])]
+    out = compact({
+        "cid": a.cid, "current_quality": d.get("current_quality"),
+        "accept_quality": d.get("accept_quality"),
+        "quality_description": d.get("quality_description"),
+        "count": len(urls), "urls": urls,
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_live_danmaku_history(c: BiliClient, a) -> dict:
+    data, body = _get_data(c, f"{LIVE_API}/xlive/web-room/v1/dM/gethistory", {"roomid": a.room_id})
+    d = data or {}
+    rows = []
+    for kind in ("admin", "room"):
+        for x in (d.get(kind) or []):
+            rows.append(compact({
+                "text": x.get("text"), "uid": x.get("uid"), "user": x.get("nickname"),
+                "time": x.get("timeline"), "is_admin": bool(x.get("isadmin")),
+            }))
+    out = {"room_id": a.room_id, "count": len(rows), "danmaku": rows[:a.limit] if a.limit else rows}
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_article_info(c: BiliClient, a) -> dict:
+    data, body = _get_data(c, f"{API}/x/article/viewinfo", {"id": a.id})
+    d = data or {}
+    stats = d.get("stats") or {}
+    out = compact({
+        "cvid": a.id, "title": clean_html(d.get("title")), "author": d.get("author_name"),
+        "mid": d.get("mid"), "cover": d.get("banner_url"),
+        "view": stats.get("view"), "like": stats.get("like"),
+        "favorite": stats.get("favorite"), "coin": stats.get("coin"),
+        "reply": stats.get("reply"), "share": stats.get("share"),
+        "pre": d.get("pre"), "next": d.get("next"), "in_list": d.get("in_list"),
+        "url": f"https://www.bilibili.com/read/cv{a.id}",
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_article_list(c: BiliClient, a) -> dict:
+    data, body = _get_data(c, f"{API}/x/article/list/web/articles", {"id": a.id})
+    d = data or {}
+    meta = d.get("list") or {}
+    items = [norm_article_item(x) for x in (d.get("articles") or [])]
+    out = compact({
+        "id": a.id, "name": meta.get("name"), "summary": meta.get("summary"),
+        "count": meta.get("articles_count"), "read": meta.get("read"),
+        "articles": items,
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_audio_lyric(c: BiliClient, a) -> dict:
+    data, body = _get_data(c, f"https://www.bilibili.com/audio/music-service-c/web/song/lyric",
+                           {"sid": a.sid})
+    out = {"sid": a.sid, "lyric": data or ""}
+    if a.raw:
+        out["raw"] = data
+    return out
+
+
+def cmd_buvid(c: BiliClient, a) -> dict:
+    data, body = _get_data(c, f"{API}/x/frontend/finger/spi")
+    d = data or {}
+    out = compact({"buvid3": d.get("b_3"), "buvid4": d.get("b_4")})
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_server_time(c: BiliClient, a) -> dict:
+    data, body = _get_data(c, f"{API}/x/report/click/now")
+    now = (data or {}).get("now")
+    out = compact({"now": now, "time_str": ts_str(now)})
+    if a.raw:
+        out["raw"] = data
+    return out
+
+
 def cmd_raw(c: BiliClient, a) -> dict:
     """透传任意接口：给文档里没封装成子命令的端点留的后门。"""
     params = {}
@@ -2336,6 +2789,28 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("id", help="bvid / avid / 视频链接")
     sp.add_argument("--cid", type=int, help="指定分P的 cid，默认第 1P")
 
+    sp = add("video-detail", "视频超详情（UP名片 + TAG + 热评 + 相关推荐）", cmd_video_detail)
+    sp.add_argument("id", help="bvid / avid / 视频链接")
+
+    sp = add("video-desc", "视频简介（archive/desc）", cmd_video_desc)
+    sp.add_argument("id")
+
+    sp = add("video-shot", "视频快照/预览图（videoshot）", cmd_video_shot)
+    sp.add_argument("id")
+    sp.add_argument("--cid", type=int, help="指定分P的 cid，默认第 1P")
+    sp.add_argument("--index", type=int, default=1, help="快照索引，从 1 开始")
+
+    sp = add("recommend-feed", "首页推荐流（wbi index/top/feed/rcmd）", cmd_recommend_feed)
+    sp.add_argument("--ps", type=int, default=12, help="条数，最大 30")
+    sp.add_argument("--fresh-idx", dest="fresh_idx", type=int, default=1, help="翻页号，从 1 开始")
+
+    sp = add("rec-archives", "按关键词找某 UP 的视频（低风控）", cmd_rec_archives)
+    sp.add_argument("mid", type=int)
+    sp.add_argument("--keywords", default="", help="关键词，可为空")
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=20, help="最大 100")
+    sp.add_argument("--order", default="pubdate", help="pubdate/views/senddate")
+
     sp = add("comments", "评论区（v2/reply/wbi/main，游标翻页）", cmd_comments)
     sp.add_argument("id", help="视频的 bvid/avid，或 --oid 指定的目标 id")
     sp.add_argument("--type", type=int, default=1, help="评论区类型：1=视频 12=专栏 17=动态 …（见 references/fields.md）")
@@ -2355,6 +2830,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--pn", type=int, default=1)
     sp.add_argument("--ps", type=int, default=20, help="接口单页最多 20 条")
 
+    sp = add("comment-count", "评论总数（v2/reply/count）", cmd_comment_count)
+    sp.add_argument("id", nargs="?", help="视频的 bvid/avid；非视频评论区改用 --oid")
+    sp.add_argument("--oid", type=int, help="评论区目标 id")
+    sp.add_argument("--type", type=int, default=1)
+
     sp = add("search", "分类搜索（wbi/search/type）", cmd_search)
     sp.add_argument("keyword")
     sp.add_argument("--type", default="video",
@@ -2369,6 +2849,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("hot-search", "热搜榜（wbi/search/square）", cmd_hot_search)
     sp.add_argument("--limit", type=int, default=20, help="1-50")
 
+    sp = add("search-suggest", "搜索建议词（s.search/main/suggest）", cmd_search_suggest)
+    sp.add_argument("keyword")
+    sp.add_argument("--limit", type=int, default=10, help="最多返回几条")
+
+    sp = add("search-default", "搜索框默认内容（wbi/search/default）", cmd_search_default)
+
     sp = add("hot", "热门视频（web-interface/popular）", cmd_hot)
     sp.add_argument("--pn", type=int, default=1)
     sp.add_argument("--ps", type=int, default=10)
@@ -2376,6 +2862,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("ranking", "排行榜（web-interface/ranking/v2）", cmd_ranking)
     sp.add_argument("--rid", type=int, default=0, help="分区 tid，0=全站")
     sp.add_argument("--type", default="all", help="all/rookie/origin")
+
+    sp = add("weekly-list", "每周必看期数列表（popular/series/list）", cmd_weekly_list)
+    sp.add_argument("--limit", type=int, default=0, help="只返回前 N 期，0=全部")
+
+    sp = add("weekly-one", "每周必看某一期（popular/series/one）", cmd_weekly_one)
+    sp.add_argument("--number", type=int, required=True, help="期数")
+    sp.add_argument("--limit", type=int, default=0, help="只返回前 N 条，0=全部")
+
+    sp = add("precious", "入站必刷（popular/precious）", cmd_precious)
+    sp.add_argument("--limit", type=int, default=0, help="只返回前 N 条，0=全部")
 
     sp = add("user", "用户空间信息（space/wbi/acc/info）", cmd_user)
     sp.add_argument("mid", type=int)
@@ -2396,6 +2892,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("user-stat", "粉丝/关注/播放总量（relation/stat + space/upstat）", cmd_user_stat)
     sp.add_argument("mid", type=int)
+
+    sp = add("user-card", "用户名片（web-interface/card）", cmd_user_card)
+    sp.add_argument("mid", type=int)
+    sp.add_argument("--photo", action="store_true", help="同时请求主页头图")
+
+    sp = add("user-articles", "用户专栏列表（space/wbi/article）", cmd_user_articles)
+    sp.add_argument("mid", type=int)
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=30, help="1-30")
+    sp.add_argument("--sort", default="publish_time", help="publish_time/view/fav")
 
     sp = add("following", "关注列表（relation/followings）", cmd_following)
     sp.add_argument("vmid", type=int, nargs="?", default=None, help="目标 mid，默认当前登录账号")
@@ -2422,6 +2928,24 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("live", "直播间信息（live room/get_info + Master/info）", cmd_live)
     sp.add_argument("room_id", type=int)
 
+    sp = add("live-init", "直播间初始化信息（Room/room_init）", cmd_live_init)
+    sp.add_argument("room_id", type=int, help="支持短号")
+
+    sp = add("live-master", "主播信息（Master/info）", cmd_live_master)
+    sp.add_argument("uid", type=int)
+
+    sp = add("live-status", "批量主播开播状态（get_status_info_by_uids）", cmd_live_status)
+    sp.add_argument("uids", help="多个 mid 用逗号分隔")
+
+    sp = add("live-playurl", "直播流地址（Room/playUrl）", cmd_live_playurl)
+    sp.add_argument("cid", type=int, help="真实房间号（非短号）")
+    sp.add_argument("--platform", default="web", help="web=http-flv，h5=hls")
+    sp.add_argument("--qn", type=int, default=250, help="80流畅 150高清 250超清 400蓝光 10000原画")
+
+    sp = add("live-danmaku-history", "直播间最近弹幕（dM/gethistory）", cmd_live_danmaku_history)
+    sp.add_argument("room_id", type=int)
+    sp.add_argument("--limit", type=int, default=0, help="只返回前 N 条，0=全部")
+
 
     sp = add("live-areas", "直播间分区列表（Area/getList）", cmd_live_areas)
     sp.add_argument("--parent", type=int, default=None, help="只看某个父分区 id")
@@ -2434,6 +2958,9 @@ def build_parser() -> argparse.ArgumentParser:
     g = sp.add_mutually_exclusive_group(required=True)
     g.add_argument("--season-id", type=int, help="ssid")
     g.add_argument("--ep-id", type=int, help="epid")
+
+    sp = add("bangumi-section", "番剧分节：正片/预告/花絮等（pgc/web/season/section）", cmd_bangumi_section)
+    sp.add_argument("--season-id", type=int, required=True, help="ssid")
 
 
     sp = add("bangumi-timeline", "每日放送时间线（pgc/web/timeline）", cmd_bangumi_timeline)
@@ -2469,6 +2996,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--pn", type=int, default=1)
     sp.add_argument("--ps", type=int, default=20, help="1-20")
 
+    sp = add("fav-info", "收藏夹元数据（v3/fav/folder/info）", cmd_fav_info)
+    sp.add_argument("media_id", type=int)
+
+    sp = add("fav-ids", "收藏夹内全部对象 id（v3/fav/resource/ids）", cmd_fav_ids)
+    sp.add_argument("media_id", type=int)
+
     sp = add("fav-folders", "收藏夹列表：自己创建的 + 自己收藏的", cmd_fav_folders)
     sp.add_argument("vmid", type=int, nargs="?", default=None, help="目标 mid，默认当前登录账号")
     sp.add_argument("--type", choices=("created", "collected", "all"), default="all",
@@ -2499,7 +3032,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("id", type=int, help="cvid 数字部分")
     sp.add_argument("--content", action="store_true", help="同时返回去标签的正文文本")
 
+    sp = add("article-info", "专栏基本信息/状态数（article/viewinfo）", cmd_article_info)
+    sp.add_argument("id", type=int, help="cvid 数字部分")
+
+    sp = add("article-list", "文集内文章列表（article/list/web/articles）", cmd_article_list)
+    sp.add_argument("id", type=int, help="文集 rlid")
+
     sp = add("audio", "音频歌曲信息（music-service-c/web/song/info，需 Cookie）", cmd_audio)
+    sp.add_argument("sid", type=int, help="auid")
+
+    sp = add("audio-lyric", "音频歌词（music-service-c/web/song/lyric）", cmd_audio_lyric)
     sp.add_argument("sid", type=int, help="auid")
 
     sp = add("danmaku", "弹幕（v1/dm/list.so，deflate XML）", cmd_danmaku)
@@ -2645,6 +3187,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-submit", action="store_true", help="只上传文件，不投递稿件")
     sp.add_argument("--probe", action="store_true", help="只跑预上传（不传分片、不投递），验证线路参数")
     sp.add_argument("--yes", action="store_true")
+
+    sp = add("buvid", "领取 buvid3/buvid4（finger/spi）", cmd_buvid)
+
+    sp = add("server-time", "B 站服务器时间戳（report/click/now）", cmd_server_time)
 
     sp = add("login-import", "导入登录态（PiliPlus/浏览器 JSON、cookies.txt、k=v 串）", cmd_login_import)
     sp.add_argument("path", help="账号导出文件路径")

@@ -5,6 +5,49 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.4.0] - 2026-11-30
+
+第四批只读命令：把文档里“公开 GET、无需登录、可实测”的剩余端点一次补齐，并清理实测已失效的端点。全部只发 GET，不写数据、不触发付费。
+
+### Added
+
+- `video-detail`：视频超详情（视频本体 + UP 名片 + TAG + 热评 + 相关推荐）
+- `video-desc`：视频简介
+- `video-shot`：视频快照/预览拼图
+- `recommend-feed`：首页推荐流（WBI）
+- `rec-archives`：按关键词找某 UP 的视频
+- `comment-count`：评论总数
+- `search-suggest`：搜索建议词
+- `search-default`：搜索框默认内容（WBI）
+- `weekly-list` / `weekly-one`：每周必看期数列表 / 单期内容
+- `precious`：入站必刷
+- `user-card`：用户名片
+- `user-articles`：用户专栏列表（WBI）
+- `live-init` / `live-master` / `live-status`：直播间初始化 / 主播信息 / 批量开播状态
+- `live-playurl`：直播流地址
+- `live-danmaku-history`：直播间最近弹幕
+- `article-info` / `article-list`：专栏基本信息与状态数 / 文集内文章列表
+- `audio-lyric`：音频歌词（LRC）
+- `bangumi-section`：番剧分节（正片/预告/花絮）
+- `fav-info` / `fav-ids`：收藏夹元数据 / 收藏夹内全部对象 id
+- `buvid`：领取 buvid3/buvid4
+- `server-time`：B 站服务器时间戳
+
+### Changed
+
+- 版本号 0.3.0 → 0.4.0；命令总数 76 → 102，公开数据命令 37 → 63
+- `_get_data` 兼容 `data` 与 `result` 两种响应形态，修复 `bangumi-section` 取不到数据
+- 测试从 34 个增至 38 个，命令数断言同步为 102
+- 从命令表剔除实测失效的 `video-stat`、`comment-hot`、`comment-info`、`region-latest`，以及无 Cookie 无法验证的 `user-cards`、不稳定的 `article-cards`
+
+### Notes
+
+- 公开实测：`video-detail`、`video-desc`、`video-shot`、`recommend-feed`、`comment-count`、`search-suggest`、`search-default`、`weekly-list`、`weekly-one`、`precious`、`user-card`、`user-articles`、`live-init`、`live-master`、`live-status`、`live-playurl`、`live-danmaku-history`、`bangumi-section`、`fav-info`、`fav-ids`、`article-info`、`article-list`、`audio-lyric`、`buvid`、`server-time` 均正常返回
+- `rec-archives` 首轮实测正常，二次批量复测遇到 `-412` IP 风控；接口本身可用，降低频率即可
+- `fav-ids` 未登录时对他人公开收藏夹返回空数组，接口正常；要拿内容仍需 Cookie
+- `live-danmaku-history` 冷门房间可能返回 0 条，属房间本身无弹幕
+- 以上均未使用写接口；不需要 csrf，也不会产生任何费用
+
 ## [0.3.0] - 2026-11-30
 
 第二批只读命令：补齐“合集内视频、章节、楼中楼、番剧索引/时间线、直播分区/推荐、用户音频”。全部只发 GET，不写数据、不触发付费。

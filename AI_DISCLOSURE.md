@@ -8,10 +8,10 @@
 
 ## AI 参与的部分
 
-- `scripts/bili.py`：76 个子命令、WBI 签名、Cookie 分层加载、错误码归一化、dry-run 写入保护，均由 AI 生成
+- `scripts/bili.py`：102 个子命令、WBI 签名、Cookie 分层加载、错误码归一化、dry-run 写入保护，均由 AI 生成
 - `SKILL.md` 与 `references/*.md`：命令速查、端点表、字段说明、登录细节、创作中心实测结论，由 AI 整理
 - `.github/workflows/*`、`docs/*`、README、CONTRIBUTING、SECURITY、THIRD-PARTY-NOTICES：由 AI 起草
-- 测试策略与 `tests/`（34 个离线用例：账号解析、视频 ID、格式化、WBI 签名、csrf 打码、dry-run、子命令计数）由 AI 设计
+- 测试策略与 `tests/`（38 个离线用例：账号解析、视频 ID、格式化、WBI 签名、csrf 打码、dry-run、子命令计数）由 AI 设计
 
 ## 人类负责的工作
 
@@ -23,7 +23,7 @@
 
 ## 验证状态
 
-- 已通过：GitHub Actions CI（版本一致性、`py_compile`、`--version`、`--help`、76 个子命令、SKILL.md frontmatter、无凭据入库、34 个离线单元测试在 Python 3.9–3.13 与 Windows 3.12、`pip install .` 后的 `bili --version`）
+- 已通过：GitHub Actions CI（版本一致性、`py_compile`、`--version`、`--help`、102 个子命令、SKILL.md frontmatter、无凭据入库、38 个离线单元测试在 Python 3.9–3.13 与 Windows 3.12、`pip install .` 后的 `bili --version`）
 - 已实测：21 个创作中心只读接口逐个调用；封面上传在多账号成功；合集写入链路在具备权限的账号上跑通并已清理测试数据
 - 未完成：`preupload → 分片 → add/v3` 的完整视频投递没有端到端跑通，只验证了 `--probe` 预上传；受限原因见 README「已知限制」
 - 未覆盖：不同网络环境、Mac/Linux 桌面行为、长时间稳定性与大并发

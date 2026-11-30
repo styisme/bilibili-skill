@@ -7,7 +7,7 @@
 
 [English](README.en.md) · 中文
 
-非官方的 B 站（bilibili）命令行工具 + Agent Skill：一条命令查公开数据，也能读写自己的创作中心。当前版本 **v0.1.0**。
+非官方的 B 站（bilibili）命令行工具 + Agent Skill：一条命令查公开数据，也能读写自己的创作中心。当前版本 **v0.4.0**。
 
 > **仅供学习与测试使用，请勿滥用。**
 >
@@ -18,7 +18,7 @@
 
 ## 特性
 
-- **76 个子命令**：37 个公开数据 + 34 个创作中心（21 只读 / 13 写）+ 4 个登录态 + 1 个任意接口透传。
+- **102 个子命令**：63 个公开数据 + 34 个创作中心（21 只读 / 13 写）+ 4 个登录态 + 1 个任意接口透传。
 - **零重依赖**：只依赖 `requests`；WBI 签名、`buvid3` 领取、Cookie 分层加载都内置，不用第三方签名库。
 - **多账号并存**：`--cookie-file` 同时决定读哪个账号、导入到哪个文件，互不覆盖。
 - **写操作安全模型**：所有写命令默认 dry-run，只打印 method / URL / 参数（csrf 打码），加 `--yes` 才真正发送。
@@ -68,7 +68,7 @@ git clone https://github.com/styisme/bilibili-skill.git
 cd bilibili-skill
 pip install -r requirements.txt
 python -X utf8 scripts/bili.py --help
-python -X utf8 scripts/bili.py --version        # bili.py 0.1.0
+python -X utf8 scripts/bili.py --version        # bili.py 0.4.0
 ```
 
 当作 Agent Skill 使用时，把目录放到 skills 根下并把文件夹名改成 `bilibili`（与 `SKILL.md` 的 `name` 一致），例如：
@@ -114,10 +114,11 @@ python -X utf8 scripts/bili.py creator-stat --cookie-file scripts/bili_cookie_se
 
 | 分组 | 命令 |
 |---|---|
-| 视频 | `video` `pages` `playurl` `subtitle` `tags` `related` `online` `chapters` `replies` `danmaku` |
-| 搜索/榜单 | `search` `search-all` `hot-search` `hot` `ranking` |
-| 用户/内容 | `user` `user-videos` `user-stat` `user-audios` `following` `followers` `history` `toview` `fav` `fav-folders` `series` `collection-videos` `dynamic` `article` `audio` |
-| 番剧/直播 | `bangumi` `bangumi-timeline` `bangumi-index` `live` `live-areas` `live-recommend` |
+| 视频 | `video` `video-detail` `video-desc` `video-shot` `pages` `playurl` `subtitle` `tags` `related` `online` `chapters` `replies` `danmaku` `comment-count` |
+| 搜索/榜单 | `search` `search-all` `search-suggest` `search-default` `hot-search` `hot` `ranking` `weekly-list` `weekly-one` `precious` `recommend-feed` `rec-archives` |
+| 用户/内容 | `user` `user-videos` `user-stat` `user-card` `user-articles` `user-audios` `following` `followers` `history` `toview` `fav` `fav-info` `fav-ids` `fav-folders` `series` `collection-videos` `dynamic` `article` `article-info` `article-list` `audio` `audio-lyric` |
+| 番剧/直播 | `bangumi` `bangumi-section` `bangumi-timeline` `bangumi-index` `live` `live-init` `live-master` `live-status` `live-playurl` `live-danmaku-history` `live-areas` `live-recommend` |
+| 工具 | `buvid` `server-time` |
 | 创作中心·看板 | `creator-stat` `creator-trend` `creator-article-trend` `creator-article-stat` `creator-compare` `creator-playsource` `creator-dist` `creator-survey` |
 | 创作中心·稿件 | `creator-archives` `creator-archive` `creator-rating` `creator-rating-history` |
 | 创作中心·合集 | `creator-seasons` `creator-section` `creator-season-aid` `creator-season-create` `creator-season-edit` `creator-season-del` `creator-section-edit` `creator-episodes-add` `creator-season-switch` |
@@ -147,7 +148,7 @@ python -X utf8 scripts/bili.py creator-stat --cookie-file scripts/bili_cookie_se
 
 ```
 SKILL.md                 # Agent 入口：何时用、怎么调、坑在哪
-scripts/bili.py          # 唯一可执行文件，76 个子命令
+scripts/bili.py          # 唯一可执行文件，102 个子命令
 references/
   auth.md                # 登录态：导入 / 扫码 / 凭证纪律
   endpoints.md           # 公开接口 + 创作中心端点表
@@ -168,7 +169,7 @@ references/
 
 版本号只有两个落点：`CHANGELOG.md` 顶部和 `scripts/bili.py` 的 `VERSION`，CI 会校验两者一致。
 
-- `ci.yml`：每次 push / PR 跑版本一致性、`py_compile`、`--version`、`--help`、76 个子命令数量、`SKILL.md` frontmatter，检查没有登录态文件；另有三组离线测试（Python 3.9–3.13、Windows 3.12）和一次 `pip install .` 后的 `bili --version`。全程不访问 bilibili。
+- `ci.yml`：每次 push / PR 跑版本一致性、`py_compile`、`--version`、`--help`、102 个子命令数量、`SKILL.md` frontmatter，检查没有登录态文件；另有三组离线测试（Python 3.9–3.13、Windows 3.12）和一次 `pip install .` 后的 `bili --version`。全程不访问 bilibili。
 - `release.yml`：只有 `CHANGELOG.md` 变更或手动触发时运行。读顶部版本号，同名 Release 已存在就跳过；否则打包 `bilibili-skill-<版本>.zip`（只含 SKILL.md、脚本、references、README、LICENSE、requirements），抽 CHANGELOG 当前段落当 release notes，再创建 Release。
 
 本地提交前至少跑：

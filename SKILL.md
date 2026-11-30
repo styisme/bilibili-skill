@@ -144,6 +144,58 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" user-audios 37737161 --order 1 --ps
 
 区分「合集」和「系列」：合集有 `season_id`，用 `collection-videos <season_id>`；系列有 `series_id`，用 `collection-videos <series_id> --type series --mid <mid>`。系列接口必须传真实 mid，合集可以省略。
 
+## 视频扩展 / 榜单 / 直播 / 专栏 / 收藏
+
+这批同样是公开 GET，不需要 Cookie、不需要 csrf。
+
+```bash
+# 视频：一次拿全（本体 + UP 名片 + TAG + 热评 + 相关），或只要简介/快照
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" video-detail BV1xx411c7mD --pretty
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" video-desc BV1xx411c7mD
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" video-shot BV1xx411c7mD
+
+# 评论总数（只要数字时比拉整页评论快）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" comment-count BV1xx411c7mD
+
+# 搜索建议 / 搜索框默认内容
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" search-suggest "罗小黑"
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" search-default
+
+# 每周必看 / 入站必刷 / 首页推荐 / 某 UP 关键词稿件
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" weekly-list --limit 5
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" weekly-one --number 279 --limit 10
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" precious --limit 10
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" recommend-feed --ps 5
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" rec-archives 37737161 --keywords "教程" --ps 5
+
+# 用户名片 / 用户专栏
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" user-card 37737161
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" user-articles 37737161 --ps 5
+
+# 直播：短号先 init 拿真实房号，再取主播/流/弹幕
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-init 3
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-master 3
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-status 3,2
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-playurl 3 --qn 250
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-danmaku-history 3 --limit 20
+
+# 番剧分节 / 收藏夹元数据与 id 清单
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" bangumi-section --season-id 1733
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" fav-info 6897
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" fav-ids 6897
+
+# 专栏状态数 / 文集文章 / 音频歌词
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" article-info 2
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" article-list 2 --ps 5
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" audio-lyric 15664
+
+# 工具：领 buvid（无 Cookie 也能拿）、对服务器时间
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" buvid
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" server-time
+```
+
+几个坑：`fav-ids` 未登录时对他人公开收藏夹返回空数组，要看内容仍得带 Cookie；`live-danmaku-history` 冷门房间可能 0 条；`rec-archives` 频率高会被 `-412` 风控，隔几秒再试。
+
 ## 创作中心
 
 `member.bilibili.com` / `api.bilibili.com/studio` 下的接口，全部要 Cookie；写操作（创建/编辑/删除/上传）还必须带 `bili_jct` 作为 csrf。共 34 个命令：21 个只读、13 个写。
@@ -242,6 +294,9 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | 命令 | 作用 | 关键参数 |
 |---|---|---|
 | `video <id>` | 视频详情（标题/UP/统计/分P/简介） | id 可填 BV 号、av 号、视频链接、b23 短链 |
+| `video-detail <id>` | 视频超详情（本体+UP名片+TAG+热评+相关） | — |
+| `video-desc <id>` | 视频简介纯文本 | — |
+| `video-shot <id>` | 视频快照/预览拼图 | `--cid` `--index` |
 | `pages <id>` | 分P列表（bvid→cid） | — |
 | `playurl <id>` | 取流地址（DASH/MP4） | `--cid` `--qn`(16/32/64/80/116) `--fnval` |
 | `subtitle <id>` | 字幕文本 | `--lang zh-CN` |
@@ -252,32 +307,55 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `replies <id>` | 楼中楼回复（按根评论 rpid） | `--root` `--oid` `--type` `--pn` `--ps` |
 | `chapters <id>` | 视频章节/看点 | `--cid` |
 | `danmaku <id>` | 弹幕（时间轴+文本） | `--cid` `--limit` |
+| `comment-count <id>` | 评论总数 | `--type` `--oid` |
 | `search <kw>` | 分类搜索 | `--type video/media_bangumi/media_ft/live/live_room/live_user/article/topic/bili_user/photo` `--page` `--order` |
 | `search-all <kw>` | 综合搜索（各分区概览） | `--limit` |
 | `hot-search` | 热搜榜 | `--limit`(1-50) |
+| `search-suggest <kw>` | 搜索建议词 | `--limit` |
+| `search-default` | 搜索框默认内容（WBI） | — |
 | `hot` | 当前热门视频 | `--pn` `--ps` |
 | `ranking` | 排行榜 | `--rid`(分区 tid，0=全站) `--type all/rookie/origin` |
+| `weekly-list` | 每周必看期数列表 | `--limit` |
+| `weekly-one` | 每周必看某一期 | `--number` |
+| `precious` | 入站必刷 | `--limit` |
+| `recommend-feed` | 首页推荐流（WBI） | `--ps` `--fresh-idx` |
+| `rec-archives <mid>` | 按关键词找某 UP 的视频 | `--keywords` `--pn` `--ps` `--order` |
 | `user <mid>` | 用户空间信息（等级/粉丝/签名/认证） | — |
+| `user-card <mid>` | 用户名片（昵称/头像/粉丝/稿件数） | — |
+| `user-articles <mid>` | 用户专栏列表（WBI） | `--pn` `--ps` `--sort` |
 | `user-videos <mid>` | 投稿列表 | `--pn` `--ps` `--order pubdate/click/stow` `--keyword` |
 | `collection-videos <id>` | 合集/系列内视频明细 | `--type season/series` `--mid` `--pn` `--ps` |
 | `user-stat <mid>` | 粉丝/关注/总播放 | — |
 | `live <room_id>` | 直播间状态+主播信息 | 支持短号 |
+| `live-init <room_id>` | 直播间初始化（真实房号/uid） | 支持短号 |
+| `live-master <uid>` | 主播信息 | — |
+| `live-status <uids>` | 批量主播开播状态 | 逗号分隔 uid |
+| `live-playurl <room_id>` | 直播流地址 | `--cid` `--qn` `--platform` |
+| `live-danmaku-history <room_id>` | 直播间最近弹幕 | `--limit` |
 | `live-areas` | 直播分区列表 | `--parent` |
 | `live-recommend` | 直播首页推荐 | `--limit` `--platform` |
 | `bangumi --season-id <ssid>` / `--ep-id <epid>` | 番剧/影视剧集明细 | — |
+| `bangumi-section --season-id <ssid>` | 番剧分节（正片/预告/花絮） | — |
 | `bangumi-timeline` | 每日放送时间线 | `--types 1,3,4` `--before` `--after` |
 | `bangumi-index` | 番剧/影视索引（年份/地区/状态） | `--season-type` `--year` `--area` `--is-finish` `--order` |
 | `dynamic <mid>` | 用户动态 | `--offset` 翻页游标 |
 | `fav <media_id>` | 收藏夹内容（需 Cookie） | `--pn` `--ps`(1-20) |
+| `fav-info <media_id>` | 收藏夹元数据 | — |
+| `fav-ids <media_id>` | 收藏夹内全部对象 id | — |
 | `article <cvid>` | 专栏文章 | `--content` 附带正文文本 |
+| `article-info <cvid>` | 专栏基本信息/状态数 | — |
+| `article-list <rlid>` | 文集内文章列表 | — |
 | `user-audios <mid>` | 用户投稿音频列表 | `--pn` `--ps` `--order` |
 | `audio <auid>` | 音频歌曲信息（需 Cookie） | — |
+| `audio-lyric <auid>` | 音频歌词（LRC） | — |
 | `login-import <file>` | 导入登录态（PiliPlus/浏览器 JSON、cookies.txt、k=v 串） | `--mid` 多账号选一个 |
 | `login-qr` | 扫码登录：生成二维码 PNG | `--png` 自定义路径 `--wait` 原地等扫码 |
 | `login-qr --poll <key>` | 轮询扫码结果，成功即保存登录态 | `--poll-timeout` 秒数 |
 | `login-status` | 当前登录态（mid/昵称/等级/大会员） | `--cookie-file` |
 | `login-clear` | 删除本地保存的登录文件 | `--cookie-file` |
 | `raw <url>` | 任意接口透传 | `--param k=v`（可重复）`--wbi` |
+| `buvid` | 领取 buvid3/buvid4 | — |
+| `server-time` | B 站服务器时间戳 | — |
 | **创作中心·只读** | | 全部需 Cookie |
 | `creator-stat` | 累计数据 + 昨日增量 | — |
 | `creator-trend` | 30 天视频增量趋势 | `--type 1-8` |

@@ -7,7 +7,7 @@
 
 [中文](README.md) · English
 
-An unofficial bilibili CLI plus Agent Skill: query public data with one command, and read/write your own Creator Center. Current version **v0.1.0**.
+An unofficial bilibili CLI plus Agent Skill: query public data with one command, and read/write your own Creator Center. Current version **v0.4.0**.
 
 > **For learning and testing only. Do not abuse.**
 >
@@ -18,7 +18,7 @@ An unofficial bilibili CLI plus Agent Skill: query public data with one command,
 
 ## Features
 
-- **76 subcommands**: 37 public-data, 34 Creator Center (21 read / 13 write), 4 auth, 1 raw passthrough.
+- **102 subcommands**: 63 public-data, 34 Creator Center (21 read / 13 write), 4 auth, 1 raw passthrough.
 - **Only `requests`**: WBI signing, `buvid3` bootstrap and layered cookie loading are built in — no third-party signing library.
 - **Multiple accounts**: `--cookie-file` selects both the source and the destination, so accounts never overwrite each other.
 - **Safe writes**: every write command is dry-run by default (prints method / URL / params with `csrf` masked); add `--yes` to actually send.
@@ -104,10 +104,11 @@ python -X utf8 scripts/bili.py creator-stat --cookie-file scripts/bili_cookie_se
 
 | Group | Commands |
 |---|---|
-| Video | `video` `pages` `playurl` `subtitle` `tags` `related` `online` `chapters` `replies` `danmaku` |
-| Search / rankings | `search` `search-all` `hot-search` `hot` `ranking` |
-| User / content | `user` `user-videos` `user-stat` `user-audios` `following` `followers` `history` `toview` `fav` `fav-folders` `series` `collection-videos` `dynamic` `article` `audio` |
-| Bangumi / live | `bangumi` `bangumi-timeline` `bangumi-index` `live` `live-areas` `live-recommend` |
+| Video | `video` `video-detail` `video-desc` `video-shot` `pages` `playurl` `subtitle` `tags` `related` `online` `chapters` `replies` `danmaku` `comment-count` |
+| Search / rankings | `search` `search-all` `search-suggest` `search-default` `hot-search` `hot` `ranking` `weekly-list` `weekly-one` `precious` `recommend-feed` `rec-archives` |
+| User / content | `user` `user-videos` `user-stat` `user-card` `user-articles` `user-audios` `following` `followers` `history` `toview` `fav` `fav-info` `fav-ids` `fav-folders` `series` `collection-videos` `dynamic` `article` `article-info` `article-list` `audio` `audio-lyric` |
+| Bangumi / live | `bangumi` `bangumi-section` `bangumi-timeline` `bangumi-index` `live` `live-init` `live-master` `live-status` `live-playurl` `live-danmaku-history` `live-areas` `live-recommend` |
+| Utilities | `buvid` `server-time` |
 | Creator · dashboard | `creator-stat` `creator-trend` `creator-article-trend` `creator-article-stat` `creator-compare` `creator-playsource` `creator-dist` `creator-survey` |
 | Creator · videos | `creator-archives` `creator-archive` `creator-rating` `creator-rating-history` |
 | Creator · seasons | `creator-seasons` `creator-section` `creator-season-aid` `creator-season-create` `creator-season-edit` `creator-season-del` `creator-section-edit` `creator-episodes-add` `creator-season-switch` |
@@ -137,7 +138,7 @@ Run `<command> --help` for parameters. Endpoint and field details live in [`refe
 
 ```
 SKILL.md                 # Agent entry point: when to use, how to call, pitfalls
-scripts/bili.py          # the only executable, 76 subcommands
+scripts/bili.py          # the only executable, 102 subcommands
 references/
   auth.md                # login: import / QR / credential rules
   endpoints.md           # public + Creator Center endpoint tables
@@ -158,7 +159,7 @@ This project follows [styisme/ai-development-guidelines](https://github.com/styi
 
 The version lives in exactly two places: the top of `CHANGELOG.md` and `VERSION` in `scripts/bili.py`; CI fails if they disagree.
 
-- `ci.yml` runs on every push and PR: version check, `py_compile`, `--version`, `--help`, subcommand count (76), `SKILL.md` frontmatter, and a check that no session files are tracked. It also runs offline unit tests on Python 3.9–3.13 plus Windows 3.12, and verifies `pip install .` exposes a working `bili` command. It never calls bilibili.
+- `ci.yml` runs on every push and PR: version check, `py_compile`, `--version`, `--help`, subcommand count (102), `SKILL.md` frontmatter, and a check that no session files are tracked. It also runs offline unit tests on Python 3.9–3.13 plus Windows 3.12, and verifies `pip install .` exposes a working `bili` command. It never calls bilibili.
 - `release.yml` runs only when `CHANGELOG.md` changes or on manual dispatch. It reads the first version heading, skips if a release with that tag already exists, otherwise zips the whitelist of files into `bilibili-skill-<version>.zip`, extracts the matching CHANGELOG section as release notes, and creates the Release.
 
 Before committing:

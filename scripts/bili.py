@@ -48,7 +48,7 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.5.2"
+VERSION = "0.6.0"
 
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
@@ -804,6 +804,31 @@ def cmd_video(c: BiliClient, a) -> dict:
     if a.raw:
         out["raw"] = d
     return out
+
+
+def cmd_video_stats(c: BiliClient, a) -> dict:
+    """批量查公开视频的实时统计（点赞/收藏/投币等），逐个走 view。"""
+    ids = []
+    for token in a.ids:
+        for part in token.split(","):
+            part = part.strip()
+            if part and part not in ids:
+                ids.append(part)
+    items, errors = [], []
+    for vid in ids:
+        try:
+            d = c.view(vid)
+            v = norm_video(d)
+            row = compact({"id": vid, "bvid": v.get("bvid"), "aid": v.get("aid"),
+                           "title": v.get("title"), "owner": v.get("owner"),
+                           "pub_time": v.get("pub_time"), "pub_time_str": v.get("pub_time_str"),
+                           "stat": v.get("stat"), "url": v.get("url")})
+            if a.raw:
+                row["raw"] = d
+            items.append(row)
+        except (BiliError, SystemExit) as e:
+            errors.append({"id": vid, "error": str(e)[:300]})
+    return compact({"count": len(items), "failed": len(errors), "items": items, "errors": errors})
 
 
 def cmd_pages(c: BiliClient, a) -> dict:
@@ -1756,6 +1781,98 @@ def cmd_creator_survey(c: BiliClient, a) -> dict:
     return compact({"type": a.type, "type_name": TREND_TYPES[a.type], "survey": d})
 
 
+DEFAULT_DAILY_STORE = os.path.join(os.path.expanduser("~"), ".bilibili-skill", "creator_daily.jsonl")
+
+
+def _daily_date(key: str) -> str:
+    """把 survey 的 YYYYMMDD 键转成 YYYY-MM-DD。"""
+    key = str(key)
+    return f"{key[:4]}-{key[4:6]}-{key[6:]}" if len(key) == 8 and key.isdigit() else key
+
+
+def _load_daily_store(path: str) -> list:
+    rows = []
+    if not os.path.exists(path):
+        return rows
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(row, dict) and row.get("date") and row.get("bvid"):
+                rows.append(row)
+    return rows
+
+
+def _daily_key(row: dict) -> tuple:
+    return (row.get("date"), row.get("type"), row.get("bvid"))
+
+
+def cmd_creator_daily(c: BiliClient, a) -> dict:
+    """单稿每日增量快照：survey 只给昨天，历史靠本地 JSONL 逐日累积。"""
+    _need_csrf(c)
+    if a.type not in TREND_TYPES:
+        raise BiliError(-400, f"type 只能是 1-8（{TREND_TYPES}）")
+    d = c.get_json(f"{MEMBER}/x/web/data/survey", {"type": a.type}, raw_response=True).get("data") or {}
+    fetched = []
+    for date_key, payload in d.items():
+        for it in (payload or {}).get("arc_inc") or []:
+            if not it.get("bvid"):
+                continue
+            fetched.append({
+                "date": _daily_date(date_key),
+                "type": a.type,
+                "bvid": it.get("bvid"),
+                "aid": it.get("aid"),
+                "title": it.get("title"),
+                "incr": it.get("incr") or 0,
+            })
+
+    store = os.path.abspath(os.path.expanduser(a.store))
+    history = _load_daily_store(store)
+    existing = {_daily_key(r) for r in history}
+    new_rows = [r for r in fetched if _daily_key(r) not in existing]
+    if not a.no_store and new_rows:
+        os.makedirs(os.path.dirname(store) or ".", exist_ok=True)
+        with open(store, "a", encoding="utf-8") as f:
+            for row in new_rows:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    merged = history + new_rows
+
+    if a.target:
+        try:
+            k, v = bvid_or_aid(a.target)
+        except SystemExit as e:
+            raise BiliError(-400, str(e))
+        points = [r for r in merged if r.get("type") == a.type and
+                  ((k == "bvid" and r.get("bvid") == v) or
+                   (k == "aid" and str(r.get("aid")) == str(v)))]
+        points.sort(key=lambda r: r.get("date") or "")
+        points = points[-max(1, a.days):]
+        return compact({"type": a.type, "type_name": TREND_TYPES[a.type], "target": a.target,
+                        "count": len(points), "total_inc": sum(r.get("incr") or 0 for r in points),
+                        "points": points, "store": store,
+                        "store_records": len(merged),
+                        "note": "incr 是当日新增，不是累计总播放；历史只能从首次运行后逐日累积，接口不提供过去几十天的单稿序列"})
+
+    if not d:
+        return {"type": a.type, "type_name": TREND_TYPES[a.type], "date": None,
+                "total_inc": 0, "videos": [], "store": store, "store_records": len(merged),
+                "note": "survey 返回空：账号没有稿件或还没有昨日数据"}
+    latest = max(d.keys())
+    payload = d.get(latest) or {}
+    videos = sorted((it for it in (payload.get("arc_inc") or []) if it.get("bvid")),
+                    key=lambda it: -(it.get("incr") or 0))[:a.limit]
+    return compact({"type": a.type, "type_name": TREND_TYPES[a.type], "date": _daily_date(latest),
+                    "total_inc": payload.get("total_inc"), "videos": videos[:a.limit],
+                    "store": store, "store_records": len(merged),
+                    "note": f"最新快照共 {len(payload.get('arc_inc') or [])} 条稿件；加 bvid 参数可看该稿件的累积曲线"})
+
+
 def cmd_creator_rating(c: BiliClient, a) -> dict:
     """电磁力：等级/分数/信用分。每周日下午刷新。"""
     _need_csrf(c)
@@ -1788,23 +1905,37 @@ def cmd_creator_rating_history(c: BiliClient, a) -> dict:
 def cmd_creator_archives(c: BiliClient, a) -> dict:
     """创作中心的稿件列表（含审核状态、分区）。官方注明该接口字段大多为空，看稿件详情用 video。"""
     _need_csrf(c)
-    raw = c.get_json(f"{MEMBER}/x2/creative/web/archives/sp", {"pn": a.pn, "ps": a.ps},
-                     raw_response=True).get("data") or {}
-    rows = []
-    for it in raw.get("arc_audits") or []:
-        arc = it.get("Archive") or {}
-        st = it.get("stat") or {}
-        row = compact({"aid": arc.get("aid"), "bvid": arc.get("bvid"), "title": arc.get("title"),
-                       "state": arc.get("state"), "state_desc": arc.get("state_desc"),
-                       "duration": arc.get("duration"), "typename": it.get("typename"),
-                       "play": st.get("view"), "like": st.get("like"), "coin": st.get("coin"),
-                       "favorite": st.get("favorite"), "share": st.get("share"),
-                       "danmaku": st.get("danmaku"), "reply": st.get("reply"),
-                       "dislike": st.get("dislike")})
-        if arc.get("ptime"):
-            row["ptime"] = ts_str(arc.get("ptime"))
-        rows.append(row)
-    return compact({"page": compact(raw.get("page") or {}), "count": len(rows), "archives": rows,
+    pn, rows, page, pages_fetched = a.pn, [], {}, 0
+    seen = set()
+    while True:
+        raw = c.get_json(f"{MEMBER}/x2/creative/web/archives/sp", {"pn": pn, "ps": a.ps},
+                         raw_response=True).get("data") or {}
+        page = raw.get("page") or page
+        pages_fetched += 1
+        for it in raw.get("arc_audits") or []:
+            arc = it.get("Archive") or {}
+            if arc.get("aid") in seen:
+                continue
+            seen.add(arc.get("aid"))
+            st = it.get("stat") or {}
+            row = compact({"aid": arc.get("aid"), "bvid": arc.get("bvid"), "title": arc.get("title"),
+                           "state": arc.get("state"), "state_desc": arc.get("state_desc"),
+                           "duration": arc.get("duration"), "typename": it.get("typename"),
+                           "play": st.get("view"), "like": st.get("like"), "coin": st.get("coin"),
+                           "favorite": st.get("favorite"), "share": st.get("share"),
+                           "danmaku": st.get("danmaku"), "reply": st.get("reply"),
+                           "dislike": st.get("dislike")})
+            if arc.get("ptime"):
+                row["ptime"] = ts_str(arc.get("ptime"))
+            rows.append(row)
+        total = page.get("count") or 0
+        if not a.all or not raw.get("arc_audits") or len(rows) >= total:
+            break
+        if pages_fetched >= 100:
+            break
+        pn += 1
+    return compact({"page": compact({"pn": a.pn, "ps": a.ps, "count": page.get("count", len(rows))}),
+                    "pages_fetched": pages_fetched, "count": len(rows), "archives": rows,
                     "note": "该接口官方注明多数字段为空（ptime/ctime 常为 0），发布时间请用 video 命令或 creator-archive 查"})
 
 
@@ -2861,6 +2992,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("video", "视频详情（wbi/view）", cmd_video)
     sp.add_argument("id", help="bvid / avid / 视频链接")
 
+    sp = add("video-stats", "批量视频实时统计（逐支 view）", cmd_video_stats)
+    sp.add_argument("ids", nargs="+", help="bvid/avid，多个用空格或逗号分隔")
+
     sp = add("pages", "分P列表（player/pagelist，bvid→cid）", cmd_pages)
     sp.add_argument("id")
 
@@ -3172,13 +3306,22 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("creator-survey", "稿件操作来源占比（点赞/投币/收藏…）", cmd_creator_survey)
     sp.add_argument("--type", type=int, default=1)
 
+    sp = add("creator-daily", "单稿每日增量快照（本地 JSONL 累积）", cmd_creator_daily)
+    sp.add_argument("target", nargs="?", help="bvid/avid；不给则输出最近一天全部稿件")
+    sp.add_argument("--type", type=int, default=1, choices=range(1, 9), help="1 播放 2 弹幕 3 评论 4 分享 5 投币 6 收藏 7 充电 8 点赞")
+    sp.add_argument("--days", type=int, default=30)
+    sp.add_argument("--store", default=DEFAULT_DAILY_STORE, help="JSONL 快照路径")
+    sp.add_argument("--no-store", action="store_true", help="只查询，不写本地快照")
+    sp.add_argument("--limit", type=int, default=50, help="无 target 时最多显示多少条稿件")
+
     sp = add("creator-rating", "电磁力等级/分数/信用分", cmd_creator_rating)
     sp = add("creator-rating-history", "电磁力近 8 周历史", cmd_creator_rating_history)
     sp.add_argument("--type", type=int, default=1, help="1创作力 2影响力 3信用分")
 
-    sp = add("creator-archives", "创作中心稿件列表（含审核状态）", cmd_creator_archives)
+    sp = add("creator-archives", "创作中心稿件列表（含完整互动数据）", cmd_creator_archives)
     sp.add_argument("--pn", type=int, default=1)
     sp.add_argument("--ps", type=int, default=50, help="每页条数，默认 50（36 条稿件一次拉完）")
+    sp.add_argument("--all", action="store_true", help="自动翻页，拉完所有稿件")
 
     sp = add("creator-archive", "单个稿件的创作中心基础信息", cmd_creator_archive)
     sp.add_argument("aid", type=int)

@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 import unittest
 import urllib.parse
 from types import SimpleNamespace
@@ -170,7 +171,7 @@ class CliSurfaceTest(unittest.TestCase):
     def test_subcommand_count(self):
         parser = bili.build_parser()
         # argparse 私有结构，只在测试里摸一次；数量变了说明命令表被误改
-        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 104)
+        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 106)
 
 
 class RelationHistoryTest(unittest.TestCase):
@@ -346,3 +347,71 @@ class ApiCatalogTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class BatchCommandsTest(unittest.TestCase):
+    class FakeViewClient:
+        def view(self, value):
+            return {"bvid": "BV1xx411c7mD", "aid": 123, "title": "测试视频",
+                    "owner": {"mid": 1, "name": "UP"}, "pubdate": 1700000000,
+                    "stat": {"view": 10, "danmaku": 2, "reply": 3, "favorite": 4,
+                             "coin": 5, "share": 6, "like": 7, "now_rank": 0, "his_rank": 0}}
+
+    class FakeCreatorClient:
+        csrf = "jct"
+        s = SimpleNamespace(cookies=SimpleNamespace(get=lambda *a, **k: "sess"))
+
+        def __init__(self, pages=None, survey=None):
+            self.pages = pages or {}
+            self.survey = survey or {}
+
+        def get_json(self, url, params=None, **kwargs):
+            if "archives/sp" in url:
+                return {"code": 0, "data": self.pages.get((params or {}).get("pn"), {})}
+            if "data/survey" in url:
+                return {"code": 0, "data": self.survey}
+            return {"code": 0, "data": {}}
+
+    def test_video_stats_batch(self):
+        p = bili.build_parser()
+        a = p.parse_args(["video-stats", "BV1xx411c7mD,BV1xx411c7mD"])
+        out = bili.cmd_video_stats(self.FakeViewClient(), a)
+        self.assertEqual(out["count"], 1)
+        self.assertEqual(out["failed"], 0)
+        self.assertEqual(out["items"][0]["stat"]["like"], 7)
+
+    def test_creator_archives_pagination_and_stats(self):
+        page1 = {"page": {"pn": 1, "ps": 2, "count": 3},
+                 "arc_audits": [{"Archive": {"aid": 1, "bvid": "BV1", "title": "A"},
+                                 "stat": {"view": 10, "like": 2, "coin": 3, "favorite": 4,
+                                          "share": 5, "danmaku": 6, "reply": 7, "dislike": 0}},
+                                {"Archive": {"aid": 2, "bvid": "BV2", "title": "B"},
+                                 "stat": {"view": 20, "like": 3, "coin": 4, "favorite": 5,
+                                          "share": 6, "danmaku": 7, "reply": 8, "dislike": 0}}]}
+        page2 = {"page": {"pn": 2, "ps": 2, "count": 3},
+                 "arc_audits": [{"Archive": {"aid": 3, "bvid": "BV3", "title": "C"},
+                                 "stat": {"view": 30, "like": 4, "coin": 5, "favorite": 6,
+                                          "share": 7, "danmaku": 8, "reply": 9, "dislike": 0}}]}
+        c = self.FakeCreatorClient(pages={1: page1, 2: page2})
+        p = bili.build_parser()
+        a = p.parse_args(["creator-archives", "--ps", "2", "--all"])
+        out = bili.cmd_creator_archives(c, a)
+        self.assertEqual(out["count"], 3)
+        self.assertEqual(out["pages_fetched"], 2)
+        self.assertEqual(out["archives"][0]["play"], 10)
+        self.assertEqual(out["archives"][0]["coin"], 3)
+
+    def test_creator_daily_store_dedupes(self):
+        survey = {"20261129": {"arc_inc": [{"aid": 1, "bvid": "BV1xx411c7mD", "title": "A", "incr": 6}],
+                                "total_inc": 6}}
+        p = bili.build_parser()
+        with tempfile.TemporaryDirectory() as td:
+            store = os.path.join(td, "daily.jsonl")
+            a = p.parse_args(["creator-daily", "BV1xx411c7mD", "--store", store])
+            c = self.FakeCreatorClient(survey=survey)
+            first = bili.cmd_creator_daily(c, a)
+            second = bili.cmd_creator_daily(c, a)
+            self.assertEqual(first["count"], 1)
+            self.assertEqual(first["total_inc"], 6)
+            self.assertEqual(second["count"], 1)
+            self.assertEqual(second["store_records"], 1)
+

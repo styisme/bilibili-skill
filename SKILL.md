@@ -223,14 +223,14 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" api <slug> --form k=v --form k2=v2 
 规则：
 
 - 先 `api-list --search 关键词` 拿 slug，再 `api <slug>`；参数名来自文档，数字也按字符串传即可
-- 目录里标“已失效”的 6 个接口保留展示，但 `api` 会拒绝调用
+- 目录里标“已失效”的 8 个接口保留展示，但 `api` 会拒绝调用
 - GET 才自动带 WBI（文档提示需要时）；POST 一律走 `_write`，默认 dry-run，`--yes` 才发，csrf 自动补并打码
 - 文档参数表里常混入 `w_rid`、`x-bili-*` 等 header/签名参数，`api` 不硬校验“必要参数”，缺什么让服务端报
 - 全量清单：[`references/api-catalog.md`](references/api-catalog.md)
 
 ## 创作中心
 
-`member.bilibili.com` / `api.bilibili.com/studio` 下的接口，全部要 Cookie；写操作（创建/编辑/删除/上传）还必须带 `bili_jct` 作为 csrf。共 34 个命令：21 个只读、13 个写。
+`member.bilibili.com` / `api.bilibili.com/studio` 下的接口，全部要 Cookie；写操作（创建/编辑/删除/上传）还必须带 `bili_jct` 作为 csrf。共 35 个命令：22 个只读、13 个写。
 
 **写操作统一是 dry-run**：不带 `--yes` 只打印将要发送的 method/url/params，不发请求；确认参数无误后加 `--yes` 才真的发。写操作不可撤销，`creator-season-del`/`creator-del-dynamic`/`creator-del-article` 删了就没了，只有用户明确确认才带 `--yes`。
 
@@ -246,14 +246,19 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-trend --type 1
 # 观众画像：省份分布（前 10）+ 性别/四个年龄段/播放端
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-dist
 
-# 稿件操作来源（点赞/投币/收藏分别来自哪）
+# 昨日单稿增量 / 单稿每日曲线（第一次运行后逐日累积到 JSONL）
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-survey --type 1
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-daily BV1xx411c7mD
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-daily BV1xx411c7mD --days 30 --store ~/.bilibili-skill/creator_daily.jsonl
+
+# 批量公开视频实时统计（36 支会发 36 次 view，接口没有批量版）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" video-stats BV1xx411c7mD BV1yy411c7mE
 
 # 单稿诊断对比（自己这条 vs 同分区中位数）
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-compare BV1xx411c7mD --size 5
 
 # 稿件列表（审核状态）/ 单稿基础信息
-python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-archives --pn 1 --ps 50
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-archives --pn 1 --ps 50 --all
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-archive 117698528873276
 
 # 合集：列表 → 某个合集的视频 → 某条稿件属于哪个合集
@@ -326,6 +331,7 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | 命令 | 作用 | 关键参数 |
 |---|---|---|
 | `video <id>` | 视频详情（标题/UP/统计/分P/简介） | id 可填 BV 号、av 号、视频链接、b23 短链 |
+| `video-stats <ids...>` | 批量视频实时统计，逐个 view，返回 like/favorite/coin | 空格或逗号分隔多个 bvid/avid |
 | `video-detail <id>` | 视频超详情（本体+UP名片+TAG+热评+相关） | — |
 | `video-desc <id>` | 视频简介纯文本 | — |
 | `video-shot <id>` | 视频快照/预览拼图 | `--cid` `--index` |
@@ -398,10 +404,11 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `creator-compare <id>` | 单稿诊断对比 | `--t` `--size` |
 | `creator-playsource` | 播放来源占比（当前返回空） | — |
 | `creator-dist` | 观众地域/性别/年龄/平台 | — |
-| `creator-survey` | 稿件操作来源占比 | `--type 1-8` |
+| `creator-survey` | 昨日单稿增量（survey） | `--type 1-8` |
+| `creator-daily [id]` | 单稿每日增量快照，本地 JSONL 累积 | `--type` `--days` `--store` `--no-store` |
 | `creator-rating` | 电磁力等级/分数/信用分 | — |
 | `creator-rating-history` | 电磁力历史（已 404） | `--type 1/2/3` |
-| `creator-archives` | 稿件列表（含播放/点赞/收藏/投币，默认 50 条） | `--pn` `--ps` |
+| `creator-archives` | 稿件列表（含播放/点赞/收藏/投币，默认 50 条） | `--pn` `--ps` `--all` |
 | `creator-archive <aid>` | 单稿创作中心信息 | — |
 | `creator-seasons` | 合集列表（含小节） | `--pn` `--ps`（必传） |
 | `creator-section` | 某小节下的视频明细 | `--section-id`（参数是小节 ID，`--season-id` 兼容旧写法） |

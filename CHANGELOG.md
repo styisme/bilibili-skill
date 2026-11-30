@@ -5,6 +5,27 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.6.0] - 2026-11-30
+
+把“列表接口只有摘要、详情要 N+1”的三条常见坑做成命令：自己的稿件一次拉全、单稿每日增量可以逐日累积、别人的稿件可以批量查实时统计。
+
+### Added
+
+- `creator-archives --all`：自动翻页，超过 50 条稿件也能一次拉完；每行仍带 `play/like/coin/favorite/share/danmaku/reply`
+- `creator-daily [bvid]`：调 `x/web/data/survey` 抓昨日单稿增量，按天写入本地 JSONL（默认 `~/.bilibili-skill/creator_daily.jsonl`），再按 bvid 输出累积曲线；`--no-store` 只看不写
+- `video-stats <ids...>`：批量公开视频实时统计，逐支走 `view`，支持空格/逗号分隔；36 支就是 36 次请求，公开端没有批量版
+
+### Changed
+
+- 版本号 0.5.2 → 0.6.0；命令总数 104 → 106，公开数据 65 → 66，创作中心 34 → 35（22 只读 / 13 写）
+- 测试 43 → 46，新增批量统计、自动翻页、每日快照去重用例
+- CI 子命令数量断言 104 → 106
+
+### Notes
+
+- `creator-daily` 的 `incr` 是当日新增，不是累计总播放；B 站不提供过去几十天的单稿逐日序列，历史只能从第一次运行后累积
+- `video-stats` 只适合查别人的稿件；自己的稿件优先用 `creator-archives`，一次请求拿全 `view/like/coin/favorite/share`
+
 ## [0.5.2] - 2026-11-30
 
 修正 `creator-archives` 的输出裁剪：创作中心 `x2/creative/web/archives/sp` 的 `arc_audits[].stat` 本来就带完整互动数据，但命令只映射了 `play/like/review`，而且 `play` 误取了不存在的 `stat.play`（实际字段是 `stat.view`），导致输出里播放、收藏、投币、分享、弹幕全是空的。

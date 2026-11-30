@@ -284,17 +284,16 @@ def apply_changes(root: pathlib.Path, rows: list[list], sources: list[dict],
         changelog = entry_text + "\n\n" + changelog
     changelog_path.write_text(changelog, encoding="utf-8")
 
-    synced = []
+    sync_ops = []
     if installed.exists():
         for rel in ["SKILL.md", "references/api-catalog.md", "scripts/api_catalog.py"]:
             src = root / rel
             dst = installed / rel
             if src.exists() and dst.parent.exists():
-                shutil.copy2(src, dst)
-                synced.append(str(dst))
+                sync_ops.append((str(src), str(dst)))
 
     return {"old": old, "new": new, "old_version": old_version,
-            "new_version": new_version, "synced": synced}
+            "new_version": new_version, "sync_ops": sync_ops}
 
 
 def wait_for_release(version: str, timeout: int = 180) -> dict:
@@ -359,7 +358,7 @@ def main() -> int:
         result.update({"version_before": applied["old_version"],
                        "version_after": applied["new_version"],
                        "counts_before": applied["old"], "counts_after": applied["new"],
-                       "synced": applied["synced"]})
+                       "sync_ops": applied["sync_ops"]})
 
         test = run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=root, check=False)
         result["tests"] = {"returncode": test.returncode,
@@ -369,6 +368,12 @@ def main() -> int:
             pathlib.Path("/tmp/upstream_sync_failed.patch").write_text(patch, encoding="utf-8")
             run(["git", "reset", "--hard", "HEAD"], cwd=root)
             raise RuntimeError("测试失败，已回滚；diff 保存在 /tmp/upstream_sync_failed.patch")
+
+        synced = []
+        for src, dst in result.pop("sync_ops", []):
+            shutil.copy2(src, dst)
+            synced.append(dst)
+        result["synced"] = synced
 
         if not args.publish:
             result["message"] = "已更新文件和云电脑 skill；未发布"

@@ -325,6 +325,14 @@ def main() -> int:
     result = {"repo": str(root), "sources": [], "changed": False,
               "added": [], "modified": [], "removed_upstream": []}
     try:
+        if args.apply:
+            dirty = run(["git", "status", "--porcelain"], cwd=root).stdout.strip()
+            if dirty:
+                raise RuntimeError("工作区不干净，拒绝自动同步；请先处理未提交改动")
+            run(["git", "fetch", "origin", "main"], cwd=root)
+            merge = run(["git", "merge", "--ff-only", "origin/main"], cwd=root, check=False)
+            if merge.returncode != 0:
+                raise RuntimeError(f"本地 main 无法快进到 origin/main：{merge.stderr.strip()}")
         fetched = [fetch_source(s, cache) for s in SOURCES]
         result["sources"] = [{"name": f["name"], "head": f["head"]} for f in fetched]
         old_catalog_path = root / "scripts/api_catalog.py"
@@ -346,9 +354,6 @@ def main() -> int:
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
 
-        dirty = run(["git", "status", "--porcelain"], cwd=root).stdout.strip()
-        if dirty:
-            raise RuntimeError("工作区不干净，拒绝自动提交；请先处理未提交改动")
         (pathlib.Path("/tmp/_upstream_old_catalog.py")).write_text(
             render_catalog(old_rows), encoding="utf-8")
         today = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date().isoformat()

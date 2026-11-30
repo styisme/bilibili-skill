@@ -170,7 +170,7 @@ class CliSurfaceTest(unittest.TestCase):
     def test_subcommand_count(self):
         parser = bili.build_parser()
         # argparse 私有结构，只在测试里摸一次；数量变了说明命令表被误改
-        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 102)
+        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 104)
 
 
 class RelationHistoryTest(unittest.TestCase):
@@ -304,6 +304,37 @@ class RemainingReadOnlyTest(unittest.TestCase):
         out = bili._list_out([{"a": 1}, {"a": 2}], lambda x: x, limit=1)
         self.assertEqual(out["count"], 1)
         self.assertEqual(out["items"], [{"a": 1}])
+
+
+class ApiCatalogTest(unittest.TestCase):
+    def test_catalog_size_and_methods(self):
+        self.assertEqual(len(bili.CATALOG), 428)
+        methods = [row[4] for row in bili.CATALOG]
+        self.assertEqual(methods.count("GET"), 289)
+        self.assertEqual(methods.count("POST"), 139)
+        self.assertNotIn("?", methods)
+
+    def test_slugs_unique(self):
+        slugs = [row[0] for row in bili.CATALOG]
+        self.assertEqual(len(slugs), len(set(slugs)))
+
+    def test_api_list_filter(self):
+        p = bili.build_parser()
+        a = p.parse_args(["api-list", "--search", "top-arc", "--detail"])
+        out = bili.cmd_api_list(None, a)
+        self.assertEqual(out["count"], 1)
+        self.assertEqual(out["items"][0]["slug"], "x-space-top-arc")
+        self.assertTrue(out["items"][0]["params"])
+
+    def test_post_defaults_to_dry_run(self):
+        class FakeClient:
+            csrf = ""
+
+        p = bili.build_parser()
+        a = p.parse_args(["api", "x-dynamic-feed-dyn-thumb", "--param", "dyn_id=1"])
+        out = bili.cmd_api(FakeClient(), a)
+        self.assertTrue(out["dry_run"])
+        self.assertEqual(out["method"], "POST")
 
 
 if __name__ == "__main__":

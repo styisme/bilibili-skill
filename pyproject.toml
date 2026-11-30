@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "bilibili-skill"
 dynamic = ["version"]
-description = "非官方 B 站数据与创作中心 CLI（102 个子命令），也是 Agent Skill：只读查询、dry-run 写入、多账号登录态"
+description = "非官方 B 站数据与创作中心 CLI（104 个子命令），也是 Agent Skill：只读查询、dry-run 写入、多账号登录态"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
@@ -34,7 +34,7 @@ Changelog = "https://github.com/styisme/bilibili-skill/blob/main/CHANGELOG.md"
 
 [tool.setuptools]
 package-dir = { "" = "scripts" }
-py-modules = ["bili"]
+py-modules = ["bili", "api_catalog"]
 
 [tool.setuptools.dynamic]
 version = { attr = "bili.VERSION" }

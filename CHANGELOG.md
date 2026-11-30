@@ -5,6 +5,31 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.5.0] - 2026-11-30
+
+把原始 API 文档重新扒了一遍，去重后 **428 个接口**全部编进目录；新增 `api` / `api-list`，文档里没手写 wrapper 的也能按 slug 调用。
+
+### Added
+
+- `scripts/api_catalog.py`：从 `/tmp/bili-upstream/docs` 自动生成的 428 条目录，含 slug、标题、分组、URL、GET/POST、鉴权提示、参数名与必填标记
+- `api-list`：按分组/方法/关键词过滤目录，`--detail` 显示参数；默认只看未失效 GET
+- `api <slug>`：GET 直接调用；POST/PUT/DELETE 统一走 `_write`，默认 dry-run，`--yes` 才发；支持 `--param`、`--form`、`--json-body`、`--wbi`/`--no-wbi`
+- `references/api-catalog.md`：428 条全量清单与用法说明
+
+### Changed
+
+- 版本号 0.4.0 → 0.5.0；命令总数 102 → 104，公开数据命令 63 → 65
+- 测试 38 → 42，新增目录数量/方法分布/slug 唯一性/过滤/POST dry-run 用例
+- release.yml 打包清单加入 `scripts/api_catalog.py`；pyproject 的 py-modules 同步
+
+### Notes
+
+- 目录统计：GET 289（其中文档标记失效 6）、POST 139；`api` 拒绝调用失效接口
+- 实测 `x-space-top-arc`、`x-space-masterpiece`、`x-space-notice`、`x-polymer-web-dynamic-v1-detail`、`x-v3-fav-resource-infos`、`x-web-interface-zone`、`x-web-show-region-banner`、`pugv-view-web-season`、`x-copyright-music-publicity-toplist-all-period` 正常
+- POST dry-run 实测：`x-dynamic-feed-dyn-thumb` 只打印 method/URL/参数，不发送；未加 `--yes` 不会产生任何写操作
+- 文档参数表会混入 header/签名参数，`api` 不做硬校验，缺参由服务端返回；需要特定 header 的接口仍建议用 `raw`
+- 仍需 Cookie 的目录接口（动态列表、笔记、部分直播/大会员）不加 Cookie 会回 `-101`，这是接口本身要求，不是目录缺失
+
 ## [0.4.0] - 2026-11-30
 
 第四批只读命令：把文档里“公开 GET、无需登录、可实测”的剩余端点一次补齐，并清理实测已失效的端点。全部只发 GET，不写数据、不触发付费。

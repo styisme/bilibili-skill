@@ -196,6 +196,38 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" server-time
 
 几个坑：`fav-ids` 未登录时对他人公开收藏夹返回空数组，要看内容仍得带 Cookie；`live-danmaku-history` 冷门房间可能 0 条；`rec-archives` 频率高会被 `-412` 风控，隔几秒再试。
 
+## 全量接口目录（文档 428 个接口）
+
+原始 API 文档去重后共 428 个接口（GET 289 / POST 139），全部编进 `scripts/api_catalog.py`。文档里没单独写 wrapper 的，用 `api` 按 slug 直接调；找不到 slug 先 `api-list`。
+
+```bash
+# 查目录：按分组 / 关键词 / 方法；--detail 带参数名和是否必填
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" api-list --group 用户 --detail
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" api-list --search 置顶
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" api-list --method POST --limit 10
+
+# GET：和普通命令一样直接返回 data
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" api x-space-top-arc --param vmid=37737161
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" api x-web-interface-zone
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" api x-polymer-web-dynamic-v1-detail --param id=967717348014293017
+
+# POST：默认只 dry-run 打印计划，确认参数后加 --yes 才发
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" api x-dynamic-feed-dyn-thumb --param dyn_id=123
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" api x-dynamic-feed-dyn-thumb --param dyn_id=123 --yes
+
+# POST 需要 JSON 正文 / 表单正文时
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" api <slug> --json-body '{"k":"v"}' --yes
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" api <slug> --form k=v --form k2=v2 --yes
+```
+
+规则：
+
+- 先 `api-list --search 关键词` 拿 slug，再 `api <slug>`；参数名来自文档，数字也按字符串传即可
+- 目录里标“已失效”的 6 个接口保留展示，但 `api` 会拒绝调用
+- GET 才自动带 WBI（文档提示需要时）；POST 一律走 `_write`，默认 dry-run，`--yes` 才发，csrf 自动补并打码
+- 文档参数表里常混入 `w_rid`、`x-bili-*` 等 header/签名参数，`api` 不硬校验“必要参数”，缺什么让服务端报
+- 全量清单：[`references/api-catalog.md`](references/api-catalog.md)
+
 ## 创作中心
 
 `member.bilibili.com` / `api.bilibili.com/studio` 下的接口，全部要 Cookie；写操作（创建/编辑/删除/上传）还必须带 `bili_jct` 作为 csrf。共 34 个命令：21 个只读、13 个写。
@@ -354,6 +386,8 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `login-status` | 当前登录态（mid/昵称/等级/大会员） | `--cookie-file` |
 | `login-clear` | 删除本地保存的登录文件 | `--cookie-file` |
 | `raw <url>` | 任意接口透传 | `--param k=v`（可重复）`--wbi` |
+| `api <slug>` | 按文档目录调用任意接口 | `--param k=v` `--form k=v` `--json-body` `--yes`(POST) `--wbi` |
+| `api-list` | 列出 428 个文档接口 | `--group` `--method` `--search` `--detail` `--all` |
 | `buvid` | 领取 buvid3/buvid4 | — |
 | `server-time` | B 站服务器时间戳 | — |
 | **创作中心·只读** | | 全部需 Cookie |
@@ -436,6 +470,9 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-archives --ps 10  # 最近�
 文档里没封装的接口：
 
 ```bash
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" api-list --search 关键词   # 先拿 slug
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" api <slug> --param a=1          # 再调用
+# 极冷门、目录里没有的才用 raw
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" raw https://api.bilibili.com/x/xxx --param a=1 --wbi
 ```
 
@@ -466,6 +503,7 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" raw https://api.bilibili.com/x/xxx 
 ## 参考文件
 
 - `references/endpoints.md`：按业务域整理的端点总表（URL、方法、鉴权、参数、对应上游文档）。
+- `references/api-catalog.md`：文档 428 个接口的全量目录（slug、方法、鉴权、参数），配 `api` / `api-list` 用。
 - `references/fields.md`：视频/用户/评论/搜索/直播/番剧/动态的核心字段、评论区类型码、清晰度与格式码、分区 tid。
 - `references/auth.md`：WBI 签名算法（含重排表）、buvid3/4、Cookie 字段、公共错误码。
 - `references/creator.md`：创作中心 38 个接口的参数/返回/踩坑、上传五段链路、类型码与实测结论。

@@ -37,13 +37,18 @@ from datetime import datetime, timezone, timedelta
 
 import requests
 
+try:  # 文档接口目录（由 scripts/api_catalog.py 提供；缺失时只影响 api/api-list）
+    from api_catalog import CATALOG
+except Exception:  # pragma: no cover - 兼容手工只用 bili.py 的场景
+    CATALOG = []
+
 # ---------------------------------------------------------------- 常量与基础工具
 
 API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
@@ -2722,6 +2727,99 @@ def cmd_server_time(c: BiliClient, a) -> dict:
     return out
 
 
+def _collect_kv(pairs) -> dict:
+    """把若干 k=v 收集成 dict；值一律按字符串传，接口需要的数字由 requests 编码。"""
+    out = {}
+    for kv in pairs or []:
+        if "=" not in kv:
+            raise SystemExit(f"--param/--form 需要 k=v 形式：{kv}")
+        k, v = kv.split("=", 1)
+        out[k] = v
+    return out
+
+
+def _catalog_index() -> dict:
+    """把文档目录转成 slug -> 记录 的字典；记录是紧凑列表，见 api_catalog.py 注释。"""
+    return {row[0]: row for row in CATALOG}
+
+
+def cmd_api_list(c: BiliClient, a) -> dict:
+    """列出 API 文档里的接口目录，可按分组/方法/关键词过滤。"""
+    if not CATALOG:
+        raise BiliError(-500, "接口目录未加载：缺少 scripts/api_catalog.py")
+    method = (a.method or "GET").upper()
+    rows = []
+    for row in CATALOG:
+        slug, title, group, url, m, dep, cookie, wbi, params = row
+        if method != "ALL" and m != method:
+            continue
+        if dep and not a.all:
+            continue
+        if a.group and a.group.lower() not in (group.lower(), slug.lower()):
+            continue
+        if a.search:
+            q = a.search.lower()
+            if q not in (slug + " " + title + " " + url + " " + group).lower():
+                continue
+        item = compact({"slug": slug, "title": title, "group": group, "method": m,
+                        "url": url, "deprecated": bool(dep),
+                        "cookie_hint": bool(cookie), "wbi_hint": bool(wbi)})
+        if a.detail:
+            item["params"] = [{"name": p[0], "type": p[1], "required": bool(p[2])} for p in params]
+        else:
+            item["params"] = [p[0] for p in params]
+        rows.append(item)
+    if a.limit:
+        rows = rows[:a.limit]
+    return {"count": len(rows), "method": method, "items": rows}
+
+
+def _find_catalog(slug: str):
+    idx = _catalog_index()
+    if slug in idx:
+        return idx[slug]
+    import difflib
+    near = difflib.get_close_matches(slug, list(idx), n=5, cutoff=0.6)
+    hint = f"；相近的 slug：{', '.join(near)}" if near else "；先用 api-list --search 关键词 查 slug"
+    raise BiliError(-404, f"没有这个接口 slug：{slug}{hint}")
+
+
+def cmd_api(c: BiliClient, a) -> dict:
+    """按文档 slug 调用接口；GET 直接发，POST 等写接口默认 dry-run，--yes 才发。"""
+    row = _find_catalog(a.slug)
+    slug, title, group, url, method, dep, cookie_hint, wbi_hint, declared = row
+    if dep:
+        raise BiliError(-404, f"{slug} 在文档里已标记失效，不调用")
+    params = _collect_kv(a.param)
+    # 文档的“必要参数”表里混有 header/签名参数（w_rid、x-bili-* 等），
+    # 这里不做硬校验，交给服务端返回具体缺参错误，避免把可选头也当 query 拦下。
+    if method != "GET":
+        # 写接口统一走 dry-run 出口：不传 --yes 只打印计划，传了才真发。
+        body = None
+        if a.json_body:
+            try:
+                body = json.loads(a.json_body)
+            except Exception as e:
+                raise SystemExit(f"--json-body 不是合法 JSON：{e}")
+        form = _collect_kv(a.form) if a.form else None
+        if c.csrf and "csrf" not in params and method in ("POST", "PUT", "DELETE"):
+            params["csrf"] = c.csrf
+        plan = _write(c, a, method, "https://" + url, params=params, body=body, form=form,
+                      note=f"{title}（文档 {slug}）")
+        if plan.get("dry_run"):
+            return plan
+        plan.update({"slug": slug, "title": title, "group": group, "cookie_hint": bool(cookie_hint)})
+        return plan
+    use_wbi = (not a.no_wbi) and (a.wbi or bool(wbi_hint))
+    body = c.get_json("https://" + url, params, wbi=use_wbi, raw_response=True)
+    if a.raw:
+        return body
+    return compact({"slug": slug, "title": title, "group": group, "url": "https://" + url,
+                    "method": method, "code": body.get("code"), "message": body.get("message"),
+                    "data": body.get("data") if "data" in body else body.get("result"),
+                    "cookie_hint": bool(cookie_hint)})
+
+
 def cmd_raw(c: BiliClient, a) -> dict:
     """透传任意接口：给文档里没封装成子命令的端点留的后门。"""
     params = {}
@@ -3204,6 +3302,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("login-status", "查看当前登录态（nav）", cmd_login_status)
     sp = add("login-clear", "删除本地保存的登录态文件", cmd_login_clear)
+
+    sp = add("api-list", "列出 API 文档里的接口目录（428 条）", cmd_api_list)
+    sp.add_argument("--group", help="按分组过滤，如 用户 / 直播 / 视频")
+    sp.add_argument("--method", default="GET", help="GET/POST/ALL，默认只看 GET")
+    sp.add_argument("--search", help="在 slug/标题/URL/分组里搜关键词")
+    sp.add_argument("--detail", action="store_true", help="附带参数名与是否必填")
+    sp.add_argument("--all", action="store_true", help="包含文档里已失效的接口")
+    sp.add_argument("--limit", type=int, default=0, help="只返回前 N 条，0=全部")
+
+    sp = add("api", "按文档 slug 调用接口（GET 直接发，POST 默认 dry-run）", cmd_api)
+    sp.add_argument("slug", help="api-list 里的 slug，如 x-space-top-arc")
+    sp.add_argument("--param", action="append", help="查询参数 k=v，可重复")
+    sp.add_argument("--form", action="append", help="表单正文 k=v，可重复（POST 用）")
+    sp.add_argument("--json-body", help="JSON 正文（POST 用，给完整 JSON 字符串）")
+    sp.add_argument("--yes", action="store_true", help="POST 写操作真发；不加只 dry-run")
+    sp.add_argument("--wbi", action="store_true", help="强制 WBI 签名")
+    sp.add_argument("--no-wbi", action="store_true", help="即使文档提示 WBI 也不签名")
 
     sp = add("raw", "任意接口透传（--wbi 可签名）", cmd_raw)
     sp.add_argument("url")

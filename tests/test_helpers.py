@@ -162,6 +162,50 @@ class WbiSignTest(unittest.TestCase):
         self.assertEqual(signed["q"], "ab")
 
 
+class NewToolingTest(unittest.TestCase):
+    def test_safe_filename(self):
+        self.assertEqual(bili.safe_filename('a/b:c*?"<>|  d'), "a_b_c_  d")
+        self.assertEqual(bili.safe_filename("..."), "video")
+
+    def test_srt_time_and_cues(self):
+        self.assertEqual(bili.srt_time(65.25), "00:01:05,250")
+        cues = [{"from": 1.2, "to": 3.4, "content": "第一行"}, {"from": 4, "to": 5, "content": ""}]
+        self.assertIn("00:00:01,200 --> 00:00:03,400", bili.srt_from_cues(cues))
+        self.assertEqual(bili.srt_from_cues(cues).count("第一行"), 1)
+
+    def test_pick_dash_prefers_height_then_bandwidth(self):
+        video = [{"height": 1080, "id": 80, "codecs": "avc1", "bandwidth": 1000},
+                 {"height": 720, "id": 64, "codecs": "avc1", "bandwidth": 900},
+                 {"height": 1080, "id": 80, "codecs": "avc1", "bandwidth": 2000}]
+        audio = [{"id": 30280, "bandwidth": 128000}, {"id": 30232, "bandwidth": 64000}]
+        v, a = bili.pick_dash(video, audio, 1080)
+        self.assertEqual(v["bandwidth"], 2000)
+        self.assertEqual(a["id"], 30280)
+        v2, _ = bili.pick_dash(video, audio, 720)
+        self.assertEqual(v2["height"], 720)
+
+    def test_creator_report_from_jsonl(self):
+        import tempfile
+        rows = [
+            {"date": "2026-11-29", "type": 1, "bvid": "BV1", "title": "a", "incr": 10},
+            {"date": "2026-11-30", "type": 1, "bvid": "BV1", "title": "a", "incr": 20},
+            {"date": "2026-11-30", "type": 8, "bvid": "BV2", "title": "b", "incr": 5},
+        ]
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as f:
+            for r in rows:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+            path = f.name
+        try:
+            out = bili.cmd_creator_report(None, SimpleNamespace(
+                store=path, days=7, type=0, limit=3, out=None))
+            self.assertTrue(out["found"])
+            self.assertEqual(out["totals"], {1: 30, 8: 5})
+            self.assertIn("## 总增量", out["markdown"])
+        finally:
+            import os
+            os.remove(path)
+
+
 class CliSurfaceTest(unittest.TestCase):
     def test_version_is_semver(self):
         parts = bili.VERSION.split(".")
@@ -171,7 +215,7 @@ class CliSurfaceTest(unittest.TestCase):
     def test_subcommand_count(self):
         parser = bili.build_parser()
         # argparse 私有结构，只在测试里摸一次；数量变了说明命令表被误改
-        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 106)
+        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 110)
 
 
 class RelationHistoryTest(unittest.TestCase):

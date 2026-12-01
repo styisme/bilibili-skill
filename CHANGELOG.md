@@ -5,6 +5,28 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.7.0] - 2026-12-01
+
+新增单视频下载、批量执行、创作数据报告、导出和自检，命令总数 106 → 110。
+
+### Added
+
+- `download <id>`：DASH/MP4 单视频下载，默认 1080P；DASH 音视频分流后用 ffmpeg 自动合并；支持 `--audio-only`、`--video-only`、`--dry-run`、`--max-mb`、`--keep-parts`。
+- `batch <file>`：从文本文件批量跑 `video` / `user` / `stats`，逐条记录失败，结果可写 JSON/JSONL。
+- `creator-report`：读取 `creator-daily` 的本地 JSONL，汇总总增量、每日增量和单稿 Top，输出 Markdown。
+- `doctor`：自检 Python、requests、segno、ffmpeg、缓存目录、Cookie 名、WBI、nav 登录态和服务器时间偏差；不打印 Cookie 值。
+- `subtitle --save`：导出 SRT/TXT 字幕。
+- `danmaku --save`：导出 ASS/TXT/CSV 弹幕。
+- `comments --save`：导出 CSV/JSONL 评论。
+- 版本号 0.6.0 → 0.7.0；命令总数 106 → 110，公开数据 66 → 68，创作中心 35 → 36（23 只读 / 13 写），登录态 4 → 5。
+- 新增 4 个离线测试（安全文件名、SRT/字幕、DASH 选流、creator-report），总测试 64 → 68。
+- CI 子命令数量断言 106 → 110。
+
+### Notes
+
+- `download` 只处理单个视频，不做批量，不绕过会员/付费/青少年模式；仅用于自己拥有版权或已获授权的内容，默认最高 1080P。
+- 导出和报告全部本地处理，不额外请求接口。
+
 ## [0.6.0] - 2026-11-30
 
 把“列表接口只有摘要、详情要 N+1”的三条常见坑做成命令：自己的稿件一次拉全、单稿每日增量可以逐日累积、别人的稿件可以批量查实时统计。

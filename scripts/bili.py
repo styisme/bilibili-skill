@@ -25,10 +25,13 @@ from __future__ import annotations
 
 import argparse
 import base64
+import csv
 import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -48,7 +51,7 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
@@ -204,6 +207,111 @@ def dur_str(seconds) -> str:
     h, rem = divmod(s, 3600)
     m, sec = divmod(rem, 60)
     return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
+
+
+def srt_time(seconds) -> str:
+    """秒 → SRT 时间：00:00:01,234。"""
+    try:
+        ms = max(0, int(round(float(seconds) * 1000)))
+    except Exception:
+        ms = 0
+    h, rem = divmod(ms, 3600000)
+    m, rem = divmod(rem, 60000)
+    sec, ms = divmod(rem, 1000)
+    return f"{h:02d}:{m:02d}:{sec:02d},{ms:03d}"
+
+
+def ass_time(seconds) -> str:
+    """秒 → ASS 时间：0:00:01.23（厘秒）。"""
+    try:
+        cs = max(0, int(round(float(seconds) * 100)))
+    except Exception:
+        cs = 0
+    h, rem = divmod(cs, 360000)
+    m, rem = divmod(rem, 6000)
+    sec, cs = divmod(rem, 100)
+    return f"{h}:{m:02d}:{sec:02d}.{cs:02d}"
+
+
+def safe_filename(name, fallback="video", max_len=80) -> str:
+    """把视频标题变成跨平台安全文件名：去掉路径分隔符、控制字符和 Windows 保留尾部。"""
+    text = re.sub(r"[\\/:*?\"<>|\r\n\t]", "_", str(name or ""))
+    text = re.sub(r"[\x00-\x1f]", "", text).strip().strip(".")
+    text = re.sub(r"_+", "_", text)
+    return (text[:max_len].rstrip(" ._") or fallback)
+
+
+def human_size(n) -> str:
+    """字节数转可读大小。"""
+    try:
+        n = float(n)
+    except Exception:
+        return ""
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return f"{n:.1f} {unit}" if unit != "B" else f"{int(n)} B"
+        n /= 1024
+    return ""
+
+
+def srt_from_cues(cues: list[dict]) -> str:
+    """把字幕 body 的 {from,to,content} 列表转成 SRT。"""
+    blocks = []
+    for i, cue in enumerate(cues, 1):
+        content = str(cue.get("content") or "").replace("\r", "").strip()
+        if not content:
+            continue
+        blocks.append(f"{len(blocks) + 1}\n{srt_time(cue.get('from'))} --> {srt_time(cue.get('to'))}\n{content}")
+    return "\n\n".join(blocks) + ("\n" if blocks else "")
+
+
+def danmaku_to_ass(items: list[dict]) -> str:
+    """弹幕列表转 ASS 字幕；颜色从 B 站十进制 RGB 转 ASS 的 BBGGRR。"""
+    def color(v):
+        try:
+            v = int(v)
+            return f"&H00{(v & 0xFF):02X}{(v >> 8 & 0xFF):02X}{(v >> 16 & 0xFF):02X}"
+        except Exception:
+            return "&H00FFFFFF"
+    header = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Danmaku,Microsoft YaHei,42,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,1,7,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    lines = []
+    for x in items:
+        text = str(x.get("text") or "").replace("\n", " ").replace("{", "｛").replace("}", "｝")
+        if not text:
+            continue
+        start = float(x.get("t") or 0)
+        lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(start + 4)},Danmaku,,0,0,0,,{{\\c{color(x.get('color'))}}}{text}")
+    return header + "\n".join(lines) + ("\n" if lines else "")
+
+
+def video_quality_rank(v: dict) -> tuple:
+    """选择清晰度：优先 height/id，其次码率；AVC 优先，兼容性更好。"""
+    codec = str(v.get("codecs") or "")
+    avc = 1 if codec.startswith("avc") else 0
+    return (to_int(v.get("height")), to_int(v.get("id")), avc, to_int(v.get("bandwidth")))
+
+
+def pick_dash(video: list[dict], audio: list[dict], want_height: int):
+    """在 DASH 列表里选不超过目标高度的最高画质，以及码率最高的音频。"""
+    candidates = [v for v in video if to_int(v.get("height")) <= want_height]
+    if candidates:
+        best_video = max(candidates, key=video_quality_rank)
+    else:
+        best_video = min(video, key=lambda v: (to_int(v.get("height")), to_int(v.get("id"))) if video else None) if video else None
+    best_audio = max(audio, key=lambda x: to_int(x.get("bandwidth"))) if audio else None
+    return best_video, best_audio
 
 
 def clean_html(text) -> str:
@@ -494,6 +602,33 @@ class BiliClient:
         if code != 0:
             raise BiliError(code, body.get("message") or body.get("msg") or "", r.url)
         return body
+
+
+    def download_file(self, url: str, path: str, max_bytes: int | None = None,
+                      referer: str = "https://www.bilibili.com/") -> int:
+        """流式下载单个文件；支持 baseUrl 失效时由调用方换 backupUrl。"""
+        os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
+        if self.delay:
+            time.sleep(self.delay)
+        headers = {"Referer": referer, "Accept": "*/*"}
+        with self.s.get(url, headers=headers, stream=True, timeout=max(self.timeout, 30)) as r:
+            if r.status_code not in (200, 206):
+                raise BiliError(r.status_code, f"下载失败 HTTP {r.status_code}", url)
+            ctype = (r.headers.get("Content-Type") or "").lower()
+            if "text/html" in ctype:
+                raise BiliError(-8888, "下载地址返回 HTML，可能已过期或被风控", url)
+            total = 0
+            with open(path, "wb") as f:
+                for chunk in r.iter_content(chunk_size=1024 * 1024):
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if max_bytes and total > max_bytes:
+                        raise BiliError(-400, f"文件超过限制：>{human_size(max_bytes)}", url)
+                    f.write(chunk)
+            if total == 0:
+                raise BiliError(-404, "下载到 0 字节文件", url)
+            return total
 
 
 # ---------------------------------------------------------------- 归一化（把原始 JSON 变成好读的字段）
@@ -831,6 +966,55 @@ def cmd_video_stats(c: BiliClient, a) -> dict:
     return compact({"count": len(items), "failed": len(errors), "items": items, "errors": errors})
 
 
+def _read_ids(path: str) -> list[str]:
+    ids = []
+    with open(os.path.expanduser(path), encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            for part in re.split(r"[,\s]+", line):
+                part = part.strip()
+                if part and part not in ids:
+                    ids.append(part)
+    return ids
+
+
+def cmd_batch(c: BiliClient, a) -> dict:
+    """从文本文件批量跑 video / user / stats，逐条记错误，结果可落 JSON/JSONL。"""
+    ids = _read_ids(a.file)
+    if a.limit:
+        ids = ids[:a.limit]
+    if not ids:
+        raise BiliError(-400, f"{a.file} 里没有可用 id")
+    items, errors = [], []
+    if a.task == "stats":
+        out = cmd_video_stats(c, argparse.Namespace(ids=ids, raw=a.raw))
+        items, errors = out["items"], out["errors"]
+    else:
+        for vid in ids:
+            try:
+                if a.task == "video":
+                    items.append(cmd_video(c, argparse.Namespace(id=vid, raw=a.raw)))
+                else:
+                    items.append(cmd_user(c, argparse.Namespace(mid=int(vid), raw=a.raw)))
+            except (BiliError, ValueError, SystemExit) as e:
+                errors.append({"id": vid, "error": str(e)[:300]})
+    out = compact({"task": a.task, "count": len(items), "failed": len(errors),
+                   "items": items, "errors": errors})
+    if a.out:
+        target = os.path.abspath(os.path.expanduser(a.out))
+        os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+        with open(target, "w", encoding="utf-8") as f:
+            if a.jsonl or target.lower().endswith(".jsonl"):
+                for row in items:
+                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
+            else:
+                json.dump(items, f, ensure_ascii=False, indent=2)
+        out["out"] = target
+    return out
+
+
 def cmd_pages(c: BiliClient, a) -> dict:
     body = c.get_json(f"{API}/x/player/pagelist", vid_param(a.id))
     pages = []
@@ -900,24 +1084,180 @@ def cmd_playurl(c: BiliClient, a) -> dict:
     return out
 
 
+def cmd_download(c: BiliClient, a) -> dict:
+    """下载单个视频：DASH 音视频分流，ffmpeg 可用时自动合并；不做批量、不碰付费流。"""
+    view = c.view(a.id)
+    pages = view.get("pages") or []
+    if not pages:
+        raise BiliError(-404, "拿不到分P信息")
+    page_no = max(1, int(a.page or 1))
+    page = next((p for p in pages if to_int(p.get("page")) == page_no), pages[0])
+    cid = page.get("cid")
+    title = view.get("title") or "video"
+    bvid = view.get("bvid") or str(a.id)
+    base = a.name or f"{title} [{bvid}] P{page_no}"
+    base = safe_filename(base, fallback=f"{bvid}-P{page_no}")
+    out_dir = os.path.abspath(os.path.expanduser(a.out or "downloads"))
+    os.makedirs(out_dir, exist_ok=True)
+
+    params = vid_param(a.id)
+    params.update({"cid": cid, "qn": a.qn, "fnver": 0, "fnval": 4048, "fourk": 1})
+    body = c.get_json(f"{API}/x/player/wbi/playurl", params, wbi=True, raw_response=True)
+    d = body.get("data") or {}
+    dash = d.get("dash") or {}
+    want_height = {16: 360, 32: 480, 64: 720, 80: 1080, 116: 1080, 120: 2160}.get(a.qn, 1080)
+    best_video, best_audio = pick_dash(dash.get("video") or [], dash.get("audio") or [], want_height) \
+        if dash else (None, None)
+    plan = compact({"bvid": bvid, "title": title, "page": page_no, "cid": cid,
+                    "quality": d.get("quality"), "accept_quality": d.get("accept_quality"),
+                    "video": {k: best_video.get(k) for k in ("id", "height", "width", "codecs", "bandwidth")} if best_video else None,
+                    "audio": {k: best_audio.get(k) for k in ("id", "bandwidth")} if best_audio else None})
+    if a.dry_run:
+        plan["dry_run"] = True
+        plan["out_dir"] = out_dir
+        plan["note"] = "只预览选择结果，不下载；去掉 --dry-run 才会写文件"
+        return plan
+
+    max_bytes = int(a.max_mb * 1024 * 1024) if a.max_mb else None
+    saved, errors = [], []
+    if d.get("durl"):
+        mp4_path = os.path.join(out_dir, base + ".mp4")
+        if os.path.exists(mp4_path) and not a.overwrite:
+            return compact({**plan, "files": [{"path": mp4_path, "skipped": True, "reason": "已存在"}]})
+        urls = [x.get("url") for x in d["durl"] if x.get("url")]
+        if not urls:
+            raise BiliError(-404, "MP4 流没有可用 URL")
+        if len(urls) == 1:
+            size = _download_with_backups(c, d["durl"][0], mp4_path, max_bytes)
+            saved.append({"path": mp4_path, "bytes": size, "size": human_size(size)})
+        else:
+            parts = []
+            for i, item in enumerate(d["durl"], 1):
+                part = os.path.join(out_dir, f"{base}.part{i}.mp4")
+                size = _download_with_backups(c, item, part, max_bytes)
+                parts.append(part)
+                saved.append({"path": part, "bytes": size, "size": human_size(size)})
+            if shutil.which("ffmpeg"):
+                _merge_parts(parts, mp4_path)
+                if not a.keep_parts:
+                    for p in parts:
+                        try: os.remove(p)
+                        except OSError: pass
+                saved.append({"path": mp4_path, "merged": True})
+            else:
+                errors.append("没有 ffmpeg，MP4 分片未合并")
+    elif best_video:
+        video_path = None
+        audio_path = None
+        if not a.audio_only:
+            video_path = os.path.join(out_dir, base + ".video.mp4")
+            size = _download_video(c, best_video, video_path, max_bytes)
+            saved.append({"path": video_path, "bytes": size, "size": human_size(size)})
+        if best_audio and not a.video_only:
+            audio_path = os.path.join(out_dir, base + ".audio.m4a")
+            size = _download_video(c, best_audio, audio_path, max_bytes)
+            saved.append({"path": audio_path, "bytes": size, "size": human_size(size)})
+        if video_path and audio_path and not a.audio_only and not a.video_only:
+            merged = os.path.join(out_dir, base + ".mp4")
+            if shutil.which("ffmpeg"):
+                _merge_audio_video(video_path, audio_path, merged)
+                saved.append({"path": merged, "merged": True})
+                if not a.keep_parts:
+                    for p in (video_path, audio_path):
+                        try: os.remove(p)
+                        except OSError: pass
+            else:
+                errors.append("没有 ffmpeg，音视频未合并；已保留分离文件")
+    else:
+        raise BiliError(-404, "没有找到可下载的视频流")
+
+    return compact({**plan, "out_dir": out_dir, "files": saved, "errors": errors,
+                    "note": "仅用于下载自己拥有版权或已获授权的视频；不要转载或二次分发"})
+
+
+def _download_with_backups(c: BiliClient, item: dict, path: str, max_bytes: int | None) -> int:
+    urls = [item.get("baseUrl") or item.get("base_url") or item.get("url")]
+    backup = item.get("backupUrl") or item.get("backup_url") or []
+    if isinstance(backup, str):
+        backup = [backup]
+    urls += list(backup)
+    urls = [u for u in urls if u]
+    last = None
+    for u in urls:
+        try:
+            return c.download_file(u, path, max_bytes=max_bytes)
+        except BiliError as e:
+            last = e
+    raise last or BiliError(-404, "没有可用下载地址", path)
+
+
+def _download_video(c: BiliClient, item: dict, path: str, max_bytes: int | None) -> int:
+    if os.path.exists(path):
+        return os.path.getsize(path)
+    return _download_with_backups(c, item, path, max_bytes)
+
+
+def _merge_audio_video(video: str, audio: str, out: str):
+    subprocess.run(["ffmpeg", "-y", "-i", video, "-i", audio, "-c", "copy", "-movflags", "+faststart", out],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _merge_parts(parts: list[str], out: str):
+    list_file = out + ".concat.txt"
+    with open(list_file, "w", encoding="utf-8") as f:
+        for p in parts:
+            f.write("file '" + p.replace("'", "'\\''") + "'\n")
+    try:
+        subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_file, "-c", "copy", out],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    finally:
+        try: os.remove(list_file)
+        except OSError: pass
+
+
+def _unique_path(base: str, suffix: str, n: int) -> str:
+    if n == 1:
+        return base
+    root, ext = os.path.splitext(base)
+    return f"{root}.{suffix}{ext}"
+
+
 def cmd_subtitle(c: BiliClient, a) -> dict:
-    """取字幕：先拿视频详情里的 subtitle.list，再下载对应语言的 JSON 并拼成纯文本。"""
+    """取字幕：先拿视频详情里的 subtitle.list，再下载对应语言的 JSON 并拼成纯文本。
+
+    加 --save 可导出 SRT/TXT；--format 默认 srt，--save 的扩展名优先。
+    """
     view = c.view(a.id)
     items = ((view.get("subtitle") or {}).get("list")) or []
     if not items:
         return {"found": False, "note": "该稿件没有字幕（需要 UP 主上传或 AI 字幕已生成）"}
     picked = [x for x in items if a.lang and a.lang in (x.get("lan") or "")] or items[:1]
-    result = []
-    for sub in picked:
+    result, saved = [], []
+    for idx, sub in enumerate(picked, 1):
         url = sub.get("subtitle_url") or ""
         if url.startswith("//"):
             url = "https:" + url
         raw = c.get_json(url)
         body = raw.get("body") or []
         text = "\n".join(x.get("content", "") for x in body)
-        result.append(compact({"lan": sub.get("lan"), "lan_doc": sub.get("lan_doc"),
-                               "url": url, "count": len(body), "text": text}))
-    return {"found": True, "subtitles": result}
+        item = compact({"lan": sub.get("lan"), "lan_doc": sub.get("lan_doc"),
+                        "url": url, "count": len(body), "text": text})
+        if a.save:
+            fmt = (a.format or os.path.splitext(a.save)[1].lstrip(".") or "srt").lower()
+            target = _unique_path(a.save, sub.get("lan") or f"sub{idx}", len(picked))
+            if fmt != "txt" and not target.lower().endswith(".srt"):
+                target = os.path.splitext(target)[0] + ".srt"
+            os.makedirs(os.path.dirname(os.path.abspath(target)) or ".", exist_ok=True)
+            content = srt_from_cues(body) if fmt == "srt" else text + "\n"
+            with open(target, "w", encoding="utf-8") as f:
+                f.write(content)
+            item["saved"] = os.path.abspath(target)
+            saved.append(item["saved"])
+        result.append(item)
+    out = {"found": True, "subtitles": result}
+    if saved:
+        out["saved"] = saved
+    return out
 
 
 def cmd_tags(c: BiliClient, a) -> dict:
@@ -999,6 +1339,25 @@ def cmd_comments(c: BiliClient, a) -> dict:
     })
     if a.raw:
         out["raw"] = data
+    if a.save:
+        fmt = (a.format or os.path.splitext(a.save)[1].lstrip(".") or "csv").lower()
+        target = a.save
+        if fmt in ("csv", "jsonl") and not target.lower().endswith("." + fmt):
+            target = os.path.splitext(target)[0] + "." + fmt
+        os.makedirs(os.path.dirname(os.path.abspath(target)) or ".", exist_ok=True)
+        if fmt == "jsonl":
+            with open(target, "w", encoding="utf-8") as f:
+                for x in replies:
+                    f.write(json.dumps(x, ensure_ascii=False) + "\n")
+        else:
+            with open(target, "w", encoding="utf-8", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["rpid", "oid", "user", "mid", "level", "time", "time_str", "like", "reply_count", "text"])
+                for x in replies:
+                    w.writerow([x.get("rpid"), x.get("oid"), x.get("user"), x.get("mid"),
+                                x.get("level"), x.get("time"), x.get("time_str"), x.get("like"),
+                                x.get("reply_count"), x.get("text")])
+        out["saved"] = os.path.abspath(target)
     return out
 
 
@@ -1613,7 +1972,30 @@ def cmd_danmaku(c: BiliClient, a) -> dict:
     total = len(items)
     if a.limit:
         items = items[:a.limit]
-    return {"cid": cid, "total": total, "returned": len(items), "danmaku": items}
+    out = {"cid": cid, "total": total, "returned": len(items), "danmaku": items}
+    if a.save:
+        fmt = (a.format or os.path.splitext(a.save)[1].lstrip(".") or "ass").lower()
+        target = a.save
+        if fmt in ("ass", "txt", "csv") and not target.lower().endswith("." + fmt):
+            target = os.path.splitext(target)[0] + "." + fmt
+        os.makedirs(os.path.dirname(os.path.abspath(target)) or ".", exist_ok=True)
+        if fmt == "ass":
+            content = danmaku_to_ass(items)
+        elif fmt == "csv":
+            with open(target, "w", encoding="utf-8", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["time", "mode", "size", "color", "send_time", "text"])
+                for x in items:
+                    w.writerow([x.get("t"), x.get("mode"), x.get("size"), x.get("color"),
+                                x.get("send_time"), x.get("text")])
+            content = None
+        else:
+            content = "".join(f"[{dur_str(x.get('t'))}] {x.get('text')}\n" for x in items)
+        if content is not None:
+            with open(target, "w", encoding="utf-8") as f:
+                f.write(content)
+        out["saved"] = os.path.abspath(target)
+    return out
 
 
 # ---------------------------------------------------------------- 创作中心（member.bilibili.com）
@@ -1871,6 +2253,69 @@ def cmd_creator_daily(c: BiliClient, a) -> dict:
                     "total_inc": payload.get("total_inc"), "videos": videos[:a.limit],
                     "store": store, "store_records": len(merged),
                     "note": f"最新快照共 {len(payload.get('arc_inc') or [])} 条稿件；加 bvid 参数可看该稿件的累积曲线"})
+
+
+def _load_daily_rows(path: str, days: int, type_filter: int | None) -> list[dict]:
+    rows = _load_daily_store(os.path.abspath(os.path.expanduser(path)))
+    if type_filter:
+        rows = [r for r in rows if r.get("type") == type_filter]
+    if not rows:
+        return []
+    latest = max(str(r.get("date") or "") for r in rows)
+    if days and latest:
+        try:
+            cutoff = (datetime.strptime(latest, "%Y-%m-%d") - timedelta(days=max(1, days) - 1)).strftime("%Y-%m-%d")
+            rows = [r for r in rows if str(r.get("date") or "") >= cutoff]
+        except ValueError:
+            pass
+    return rows
+
+
+def cmd_creator_report(c: BiliClient, a) -> dict:
+    """把 creator-daily 的 JSONL 汇总成 Markdown 周报/月报，不请求接口。"""
+    rows = _load_daily_rows(a.store, a.days, None if a.type == 0 else a.type)
+    if not rows:
+        return {"found": False, "store": os.path.abspath(os.path.expanduser(a.store)),
+                "note": "没有历史记录；先跑 creator-daily 逐日累积"}
+    dates = sorted({str(r.get("date")) for r in rows})
+    types = sorted({to_int(r.get("type")) for r in rows if to_int(r.get("type"))})
+    totals = {t: sum(to_int(r.get("incr")) for r in rows if to_int(r.get("type")) == t) for t in types}
+    daily = {}
+    for r in rows:
+        d = str(r.get("date")); t = to_int(r.get("type")); v = to_int(r.get("incr"))
+        daily.setdefault(d, {}).setdefault(t, 0)
+        daily[d][t] += v
+    per_video = {}
+    for r in rows:
+        key = (to_int(r.get("type")), str(r.get("bvid")))
+        if key not in per_video:
+            per_video[key] = {"bvid": r.get("bvid"), "title": r.get("title"), "type": key[0], "incr": 0}
+        per_video[key]["incr"] += to_int(r.get("incr"))
+    top = sorted(per_video.values(), key=lambda x: -x["incr"])[:max(1, a.limit)]
+    name = lambda t: TREND_TYPES.get(t, str(t))
+    lines = ["# B站创作数据报告", "",
+             f"- 范围：{dates[0]} 至 {dates[-1]}（{len(dates)} 天）",
+             f"- 记录数：{len(rows)}", "", "## 总增量", "",
+             "| 指标 | 增量 |", "|---|---:|"]
+    lines += [f"| {name(t)} | {totals[t]:,} |" for t in types]
+    lines += ["", "## 每日增量", "", "| 日期 | " + " | ".join(name(t) for t in types) + " |",
+              "|---|" + "|".join("---:" for _ in types) + "|"]
+    for d in dates:
+        lines.append(f"| {d} | " + " | ".join(str(daily.get(d, {}).get(t, 0)) for t in types) + " |")
+    lines += ["", "## 单稿 Top", "", "| BV | 标题 | 指标 | 增量 |", "|---|---|---|---:|"]
+    lines += [f"| {x['bvid']} | {x['title'] or ''} | {name(x['type'])} | {x['incr']:,} |" for x in top]
+    markdown = "\n".join(lines) + "\n"
+    out = compact({"found": True, "store": os.path.abspath(os.path.expanduser(a.store)),
+                   "dates": dates, "types": types, "totals": totals, "top": top})
+    if a.out:
+        target = os.path.abspath(os.path.expanduser(a.out))
+        os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+        with open(target, "w", encoding="utf-8") as f:
+            f.write(markdown)
+        out["out"] = target
+    else:
+        out["markdown"] = markdown
+    return out
 
 
 def cmd_creator_rating(c: BiliClient, a) -> dict:
@@ -2861,6 +3306,59 @@ def cmd_server_time(c: BiliClient, a) -> dict:
     return out
 
 
+def cmd_doctor(c: BiliClient, a) -> dict:
+    """自检：网络、登录态、WBI、依赖、ffmpeg、缓存目录与服务器时间偏差。"""
+    checks = []
+
+    def add(name, ok, detail=""):
+        checks.append(compact({"name": name, "ok": bool(ok), "detail": detail}))
+
+    add("python", sys.version_info >= (3, 9), sys.version.split()[0])
+    add("requests", True, getattr(requests, "__version__", ""))
+    try:
+        import segno  # noqa: F401
+        add("segno", True, "扫码登录可用")
+    except Exception:
+        add("segno", False, "未安装；login-qr 生成二维码会失败（pip install segno）")
+    ffmpeg = shutil.which("ffmpeg")
+    add("ffmpeg", bool(ffmpeg), ffmpeg or "未安装；download 只能保留分离音视频")
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        probe = os.path.join(CACHE_DIR, ".doctor")
+        with open(probe, "w") as f:
+            f.write("ok")
+        os.remove(probe)
+        add("cache_dir", True, CACHE_DIR)
+    except Exception as e:
+        add("cache_dir", False, f"{CACHE_DIR}: {e}")
+    names = sorted(set(c.s.cookies.keys()))
+    add("cookie_names", bool(names), ", ".join(names) if names else "未加载 Cookie（公开接口仍可用）")
+    if a.skip_net:
+        return {"ok": all(x["ok"] for x in checks if x["name"] in ("python", "cache_dir")),
+                "checks": checks, "note": "已跳过网络检查"}
+    try:
+        c.mixin_key()
+        add("wbi", True, "mixin_key 可用")
+    except Exception as e:
+        add("wbi", False, str(e)[:200])
+    try:
+        body = c.get_json(f"{API}/x/web-interface/nav", raw_response=True)
+        d = body.get("data") or {}
+        add("nav", True, f"is_login={bool(d.get('isLogin'))} uname={d.get('uname') or ''} mid={d.get('mid') or ''}")
+    except Exception as e:
+        add("nav", False, str(e)[:200])
+    try:
+        data, _ = _get_data(c, f"{API}/x/report/click/now")
+        now = (data or {}).get("now")
+        delta = int(now) - int(time.time()) if now else None
+        add("server_time", abs(delta) <= 300 if delta is not None else False,
+            f"delta={delta}s" if delta is not None else "未返回 now")
+    except Exception as e:
+        add("server_time", False, str(e)[:200])
+    return {"ok": all(x["ok"] for x in checks if x["name"] in ("python", "cache_dir", "wbi")),
+            "checks": checks}
+
+
 def _collect_kv(pairs) -> dict:
     """把若干 k=v 收集成 dict；值一律按字符串传，接口需要的数字由 requests 编码。"""
     out = {}
@@ -2995,6 +3493,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("video-stats", "批量视频实时统计（逐支 view）", cmd_video_stats)
     sp.add_argument("ids", nargs="+", help="bvid/avid，多个用空格或逗号分隔")
 
+    sp = add("batch", "从文本文件批量跑 video/user/stats，结果可落 JSONL", cmd_batch)
+    sp.add_argument("file", help="每行一个 BV/av/uid，支持逗号/空格分隔和 # 注释")
+    sp.add_argument("--task", choices=("video", "user", "stats"), default="video")
+    sp.add_argument("--limit", type=int, default=0, help="最多处理前 N 个，0=全部")
+    sp.add_argument("--out", help="结果写入 JSON/JSONL 文件")
+    sp.add_argument("--jsonl", action="store_true", help="按 JSONL 写入")
+
     sp = add("pages", "分P列表（player/pagelist，bvid→cid）", cmd_pages)
     sp.add_argument("id")
 
@@ -3004,9 +3509,24 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--qn", type=int, default=64, help="清晰度：16=360P 32=480P 64=720P 80=1080P 116=1080P60")
     sp.add_argument("--fnval", type=int, default=4048, help="视频流格式：16=DASH 1=MP4 4048=DASH+全部特性")
 
+    sp = add("download", "下载单个视频（DASH/MP4，ffmpeg 自动合并；仅限授权内容）", cmd_download)
+    sp.add_argument("id", help="bvid / avid / 视频链接")
+    sp.add_argument("--page", type=int, default=1, help="分P，默认 1")
+    sp.add_argument("--out", default="downloads", help="输出目录，默认 ./downloads")
+    sp.add_argument("--name", help="自定义文件名（不含扩展名）")
+    sp.add_argument("--qn", type=int, default=80, help="目标清晰度 16=360 32=480 64=720 80=1080 116=1080P60")
+    sp.add_argument("--max-mb", type=float, default=2048, help="单文件大小上限 MB，默认 2048")
+    sp.add_argument("--audio-only", action="store_true", help="只下音频")
+    sp.add_argument("--video-only", action="store_true", help="只下视频")
+    sp.add_argument("--overwrite", action="store_true", help="覆盖已存在文件")
+    sp.add_argument("--keep-parts", action="store_true", help="合并后保留分离音视频/分片")
+    sp.add_argument("--dry-run", action="store_true", help="只预览选流结果，不下载")
+
     sp = add("subtitle", "字幕文本（视频详情 subtitle.list + 字幕 JSON）", cmd_subtitle)
     sp.add_argument("id")
     sp.add_argument("--lang", default=None, help="语言过滤，如 zh-CN / ai-zh")
+    sp.add_argument("--save", help="导出文件路径；多语言时自动加语言后缀")
+    sp.add_argument("--format", choices=("srt", "txt"), default=None, help="导出格式，默认按扩展名/ srt")
 
     sp = add("tags", "视频 TAG（view/detail/tag）", cmd_tags)
     sp.add_argument("id")
@@ -3055,6 +3575,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--sort", type=int, default=1, help="0=按时间 1=按热度")
     sp.add_argument("--mode", type=int, help="直接指定 mode：2=按时间 3=按热度")
     sp.add_argument("--hot", type=int, default=3, help="返回几条置顶/热门评论")
+    sp.add_argument("--save", help="导出当前页评论，支持 .csv/.jsonl")
+    sp.add_argument("--format", choices=("csv", "jsonl"), default=None, help="导出格式，默认按扩展名")
 
 
     sp = add("replies", "楼中楼回复（v2/reply/reply）", cmd_replies)
@@ -3283,6 +3805,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("id", nargs="?", help="bvid/avid；也可只用 --cid")
     sp.add_argument("--cid", type=int)
     sp.add_argument("--limit", type=int, default=0, help="只返回前 N 条（0=全部）")
+    sp.add_argument("--save", help="导出文件路径，支持 .ass/.txt/.csv")
+    sp.add_argument("--format", choices=("ass", "txt", "csv"), default=None, help="导出格式，默认按扩展名")
 
     # ---- 创作中心：只读
     sp = add("creator-stat", "创作中心首页：累计数据 + 昨日增量", cmd_creator_stat)
@@ -3313,6 +3837,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--store", default=DEFAULT_DAILY_STORE, help="JSONL 快照路径")
     sp.add_argument("--no-store", action="store_true", help="只查询，不写本地快照")
     sp.add_argument("--limit", type=int, default=50, help="无 target 时最多显示多少条稿件")
+
+    sp = add("creator-report", "把 creator-daily 的 JSONL 汇总成 Markdown 报告", cmd_creator_report)
+    sp.add_argument("--store", default=DEFAULT_DAILY_STORE, help="JSONL 快照路径")
+    sp.add_argument("--days", type=int, default=30)
+    sp.add_argument("--type", type=int, default=0, choices=range(0, 9), help="只看某个指标 1-8，0=全部")
+    sp.add_argument("--limit", type=int, default=10, help="Top 单稿条数")
+    sp.add_argument("--out", help="写入 Markdown 文件；不填直接输出 markdown 字段")
 
     sp = add("creator-rating", "电磁力等级/分数/信用分", cmd_creator_rating)
     sp = add("creator-rating-history", "电磁力近 8 周历史", cmd_creator_rating_history)
@@ -3435,6 +3966,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("buvid", "领取 buvid3/buvid4（finger/spi）", cmd_buvid)
 
     sp = add("server-time", "B 站服务器时间戳（report/click/now）", cmd_server_time)
+
+    sp = add("doctor", "自检登录态/WBI/依赖/ffmpeg/服务器时间", cmd_doctor)
+    sp.add_argument("--skip-net", action="store_true", help="跳过网络检查")
 
     sp = add("login-import", "导入登录态（PiliPlus/浏览器 JSON、cookies.txt、k=v 串）", cmd_login_import)
     sp.add_argument("path", help="账号导出文件路径")

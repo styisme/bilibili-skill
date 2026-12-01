@@ -206,6 +206,43 @@ class NewToolingTest(unittest.TestCase):
             os.remove(path)
 
 
+class SecurityTest(unittest.TestCase):
+    def test_safe_url_accepts_bilibili(self):
+        for url in ("https://api.bilibili.com/x/web-interface/nav",
+                    "https://www.bilibili.com/video/BV1xx411c7mD",
+                    "https://b23.tv/abc"):
+            self.assertEqual(bili.assert_safe_url(url), url)
+
+    def test_safe_url_rejects_external_and_internal(self):
+        for url in ("https://example.com/x", "http://127.0.0.1/x",
+                    "http://localhost/x", "file:///etc/passwd", "javascript:alert(1)"):
+            with self.assertRaises(bili.BiliError):
+                bili.assert_safe_url(url)
+
+    def test_csv_formula_escape(self):
+        self.assertEqual(bili.csv_safe("=1+1"), "'=1+1")
+        self.assertEqual(bili.csv_safe("+SUM(A1)"), "'+SUM(A1)")
+        self.assertEqual(bili.csv_safe("普通文本"), "普通文本")
+        self.assertEqual(bili.csv_safe(3), 3)
+
+    def test_profile_path_blocks_traversal(self):
+        self.assertTrue(bili._profile_path("main").endswith("main.txt"))
+        self.assertEqual(os.path.basename(bili._profile_path("../../etc/passwd")), "etc-passwd.txt")
+
+
+class RenderTest(unittest.TestCase):
+    def test_table_and_markdown(self):
+        out = {"count": 2, "items": [{"bvid": "BV1", "title": "a"}, {"bvid": "BV2", "title": "b"}]}
+        table = bili.render_output(out, "table")
+        self.assertIn("bvid", table)
+        self.assertIn("BV1", table)
+        md = bili.render_output(out, "markdown")
+        self.assertTrue(md.startswith("|"))
+
+    def test_json_default(self):
+        self.assertEqual(json.loads(bili.render_output({"a": 1}, "json")), {"a": 1})
+
+
 class CliSurfaceTest(unittest.TestCase):
     def test_version_is_semver(self):
         parts = bili.VERSION.split(".")
@@ -215,7 +252,7 @@ class CliSurfaceTest(unittest.TestCase):
     def test_subcommand_count(self):
         parser = bili.build_parser()
         # argparse 私有结构，只在测试里摸一次；数量变了说明命令表被误改
-        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 110)
+        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 118)
 
 
 class RelationHistoryTest(unittest.TestCase):

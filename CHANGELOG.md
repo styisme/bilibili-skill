@@ -5,6 +5,35 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.8.0] - 2026-12-01
+
+在 v0.7.0 的下载/报告基础上补齐安全、全量翻页、断点续传、HTML 报告、转录、缓存、直播监控和多账号档案，命令总数 110 → 118。
+
+### Added
+
+- **安全**：`assert_safe_url` 对 `raw` / `api` / 所有请求和下载做域名白名单（`.bilibili.com` `.bilibili.tv` `.b23.tv` `.biliapi.net`，下载额外放行 `.bilivideo.com` `.bilivideo.cn` `.hdslb.com` `.akamaized.net`），拒绝 localhost、内网/loopback、非常规端口和 URL userinfo；短链逐跳重定向校验。
+- **全量分页**：`comments` `replies` `search` `fav` `user-videos` 新增 `--all` `--max-pages` `--max-items`，输出 `pages/count/truncated`；`comments` 按 `cursor.next` 翻页并按 `rpid` 去重，`fav` 按 `has_more`，`user-videos` 支持降级接口。
+- **下载增强**：`download` 新增 `--resume`（`.part` + Range 断点续传、原子替换）、`--retry`、`--cover`、`--metadata`、`--list FILE`（显式清单，最多 20 条，不递归）、`--list-limit`；`id` 改为可选。
+- **报告**：`creator-report` 新增 `--html`（内联 CSS 离线看板，无 CDN/JS）和 `--compare`（对比上一个同长度周期）。
+- **转录**：`transcript` 合并字幕 cues、弹幕、前 10 条热评，输出 `[时间] kind：文本` 的 Markdown 与 JSON timeline；支持 `--page` `--lang` `--limit` `--no-comments` `--save`。
+- **缓存/自检**：`cache --action stats|clear`（clear 必须 `--yes`）；全局 `--no-cache`；`doctor --json`。
+- **直播**：`live-watch` 读写状态快照并输出 `live_started/live_ended/title_changed`；`live-record` 在 `--yes` 下调用 ffmpeg 短时录制（默认 60 秒、上限 300 秒），录制前校验流地址白名单。
+- **多账号档案**：`login-import --as NAME`、`login-list`、`login-use NAME`、`login-remove NAME`；档案目录 `~/.bilibili-skill/accounts`，权限 0600，不打印 Cookie 值。
+- **输出/补全**：全局 `--format json|table|markdown`；`completion --shell bash|zsh|fish`。
+- **CSV 注入防护**：`csv_safe` 对 `= + - @` 开头的单元格加 `'` 前缀，用于评论/弹幕 CSV 导出。
+- 版本号 0.7.0 → 0.8.0；命令总数 110 → 118，公开数据 68 → 73，登录态 5 → 8。
+- 新增 6 个离线测试（URL 白名单、CSV 注入、档案路径、table/markdown 渲染），总测试 68 → 74；子命令计数断言 110 → 118。
+
+### Changed
+
+- `subtitle` / `comments` / `danmaku` 的导出参数 `--format` 内部改名为 `save_format`，命令行写法不变，避免和全局 `--format` 冲突。
+- `login-use` 支持 `--cookie-file` 指定目标文件；不加 `--yes` 只返回计划。
+
+### Notes
+
+- `download --list` 只处理用户显式列出的 BV/av，最多 20 条，不按 UP、收藏夹或合集自动递归；仍不批量搬运他人内容，不绕过会员/付费/青少年模式。
+- `live-record` 只做短时、显式确认的录制，默认 60 秒、最多 300 秒；录制直播前请确认自己有权保存该内容。
+
 ## [0.7.0] - 2026-12-01
 
 新增单视频下载、批量执行、创作数据报告、导出和自检，命令总数 106 → 110。

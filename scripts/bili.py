@@ -27,6 +27,8 @@ import argparse
 import base64
 import csv
 import hashlib
+import html
+import ipaddress
 import json
 import os
 import re
@@ -51,7 +53,7 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
@@ -92,6 +94,64 @@ CODE_HINT = {
 CST = timezone(timedelta(hours=8))
 CACHE_DIR = os.path.join(os.environ.get("TEMP") or "/tmp", "bili_skill_cache")
 
+# URL 白名单：只有这些后缀的域名允许被请求。用于挡住 raw/api 被注入内容诱导到
+# 任意外链、内网地址或 localhost（SSRF）。下载地址额外允许 B 站 CDN。
+ALLOWED_HOST_SUFFIXES = (
+    ".bilibili.com", ".bilibili.tv", ".b23.tv", ".biliapi.net", ".hdslb.com",
+)
+DOWNLOAD_HOST_SUFFIXES = ALLOWED_HOST_SUFFIXES + (
+    ".bilivideo.com", ".bilivideo.cn", ".akamaized.net",
+)
+
+
+def _host_matches(host: str, suffixes: tuple[str, ...]) -> bool:
+    host = (host or "").lower().rstrip(".")
+    return any(host == s.lstrip(".") or host.endswith(s) for s in suffixes)
+
+
+def assert_safe_url(url: str, download: bool = False) -> str:
+    """校验 URL：只允许 http(s)、B 站域名、非 IP/内网/本机，禁止 userinfo 和非常规端口。
+
+    这不是可选的“建议”，而是代码级硬约束：raw / api / 视频短链 / 下载地址都要过。
+    """
+    raw = (url or "").strip()
+    if not raw:
+        raise BiliError(-400, "URL 为空")
+    parsed = urllib.parse.urlsplit(raw)
+    if parsed.scheme not in ("http", "https"):
+        raise BiliError(-400, f"不允许的 URL scheme：{parsed.scheme or '空'}")
+    if parsed.username or parsed.password:
+        raise BiliError(-400, "URL 不允许包含用户名/密码")
+    host = parsed.hostname or ""
+    if not host:
+        raise BiliError(-400, f"URL 缺少主机名：{raw[:120]}")
+    if host.lower() in ("localhost", "localhost.localdomain"):
+        raise BiliError(-400, "URL 指向 localhost，已拒绝")
+    try:
+        if ipaddress.ip_address(host).is_private or ipaddress.ip_address(host).is_loopback:
+            raise BiliError(-400, "URL 指向内网/本机地址，已拒绝")
+    except ValueError:
+        pass
+    try:
+        port = parsed.port
+    except ValueError:
+        raise BiliError(-400, f"URL 端口不合法：{raw[:120]}")
+    if port not in (None, 80, 443):
+        raise BiliError(-400, f"URL 端口不允许：{port}")
+    suffixes = DOWNLOAD_HOST_SUFFIXES if download else ALLOWED_HOST_SUFFIXES
+    if not _host_matches(host, suffixes):
+        raise BiliError(-400, f"URL 域名不在白名单：{host}")
+    return raw
+
+
+def csv_safe(value):
+    """CSV 公式注入防护：Excel/WPS 会把 = + - @ 开头的单元格当公式执行。"""
+    if not isinstance(value, str):
+        return value
+    if value[:1] in ("=", "+", "-", "@"):
+        return "'" + value
+    return value
+
 # 创作中心（member.bilibili.com）与电磁力（studio）两个域名，单独拎出来方便读
 MEMBER = "https://member.bilibili.com"
 STUDIO = "https://api.bilibili.com/studio/up-rating"
@@ -103,6 +163,7 @@ RATING_TYPES = {1: "创作力", 2: "影响力", 3: "信用分"}
 
 # 登录态默认落盘位置：技能脚本同目录的 bili_cookie.txt（与 Cookie 读取顺序保持一致）
 DEFAULT_COOKIE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bili_cookie.txt")
+ACCOUNT_DIR = os.path.expanduser("~/.bilibili-skill/accounts")
 QR_GENERATE = "https://passport.bilibili.com/x/passport-login/web/qrcode/generate"
 QR_POLL = "https://passport.bilibili.com/x/passport-login/web/qrcode/poll"
 
@@ -354,11 +415,19 @@ def bvid_or_aid(value: str):
     if raw.isdigit():
         return "aid", int(raw)
     if raw.startswith("http") or "b23.tv" in raw:
-        # 短链/长链：跟随一次重定向，再从最终 URL 里抠 BV 号
-        r = requests.get(raw, headers={"User-Agent": DEFAULT_UA}, timeout=15, allow_redirects=True)
-        m = re.search(r"BV[0-9A-Za-z]{10}", r.url)
-        if m:
-            return "bvid", m.group(0)
+        # 短链/长链：手动跟随重定向，每一跳都过白名单，避免被短链带到外链/内网
+        url = raw
+        for _ in range(4):
+            assert_safe_url(url)
+            r = requests.get(url, headers={"User-Agent": DEFAULT_UA}, timeout=15, allow_redirects=False)
+            if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("Location"):
+                url = urllib.parse.urljoin(url, r.headers["Location"])
+                continue
+            m = re.search(r"BV[0-9A-Za-z]{10}", r.url)
+            if m:
+                return "bvid", m.group(0)
+            break
+        raise SystemExit(f"短链没有解析到 BV 号：{value}")
     raise SystemExit(f"无法识别视频标识：{value}")
 
 
@@ -384,7 +453,9 @@ class BiliClient:
 
     def __init__(self, cookie: str | None = None, ua: str = DEFAULT_UA,
                  referer: str = "https://www.bilibili.com/", timeout: int = 15,
-                 delay: float = 0.2, cookie_file: str | None = None, verbose: bool = False):
+                 delay: float = 0.2, cookie_file: str | None = None, verbose: bool = False,
+                 no_cache: bool = False):
+        self.no_cache = no_cache
         self.timeout = timeout
         self.delay = delay
         self.verbose = verbose
@@ -461,6 +532,9 @@ class BiliClient:
 
     def mixin_key(self, force: bool = False) -> str:
         """优先读当天缓存；缓存不存在或跨天则重新拉取（口令每日更替）。"""
+        if self.no_cache:
+            self._mixin_key = self._fetch_mixin_key()
+            return self._mixin_key
         if self._mixin_key and not force:
             return self._mixin_key
         path = os.path.join(CACHE_DIR, "wbi.json")
@@ -491,6 +565,9 @@ class BiliClient:
     def view(self, value: str) -> dict:
         k, v = bvid_or_aid(value)
         cache_key = f"{k}:{v}"
+        if self.no_cache:
+            body = self.get_json(f"{API}/x/web-interface/wbi/view", {k: v}, wbi=True, raw_response=True)
+            return body.get("data") or {}
         if cache_key not in self._view_cache:
             body = self.get_json(f"{API}/x/web-interface/wbi/view", {k: v}, wbi=True, raw_response=True)
             self._view_cache[cache_key] = body.get("data") or {}
@@ -499,12 +576,15 @@ class BiliClient:
     # ---- 统一请求入口
     def get_json(self, url: str, params: dict | None = None, wbi: bool = False,
                  retry_wbi: bool = True, raw_response: bool = False):
+        assert_safe_url(url)
         params = {k: v for k, v in (params or {}).items() if v is not None}
         if self.delay:
             time.sleep(self.delay)
         if wbi:
             params = self.sign(params)
-        r = self.s.get(url, params=params, timeout=self.timeout)
+        r = self.s.get(url, params=params, timeout=self.timeout, allow_redirects=False)
+        if r.status_code in (301, 302, 303, 307, 308):
+            raise BiliError(-400, "接口返回重定向，已拒绝跟随", r.headers.get("Location") or "")
         if self.verbose:
             sys.stderr.write(f"[GET] {r.url}\n")
         if r.status_code != 200:
@@ -536,9 +616,12 @@ class BiliClient:
 
     def get_text(self, url: str, params: dict | None = None) -> str:
         """取非 JSON 响应（弹幕 xml、字幕 json 等）。"""
+        assert_safe_url(url)
         if self.delay:
             time.sleep(self.delay)
-        r = self.s.get(url, params=params or {}, timeout=self.timeout)
+        r = self.s.get(url, params=params or {}, timeout=self.timeout, allow_redirects=False)
+        if r.status_code in (301, 302, 303, 307, 308):
+            raise BiliError(-400, "接口返回重定向，已拒绝跟随", r.headers.get("Location") or "")
         if r.status_code != 200:
             raise BiliError(r.status_code, f"HTTP {r.status_code}", r.url)
         # 弹幕 xml 是 deflate 压缩且响应头不带 charset，requests 会默认 ISO-8859-1 导致中文乱码，
@@ -570,13 +653,17 @@ class BiliClient:
         raw=True       不解析 JSON，直接返回文本（upos 分片返回的是纯文本）
         want_response  返回 requests.Response，方便取响应头 ETag
         """
+        assert_safe_url(url, download=True)
         if self.delay:
             time.sleep(self.delay)
         h = {"Referer": referer, "Origin": referer.rstrip("/")}
         if headers:
             h.update(headers)
         r = self.s.request(method, url, params=params, json=json_body, data=data,
-                           files=files, headers=h, timeout=timeout or self.timeout, stream=False)
+                           files=files, headers=h, timeout=timeout or self.timeout,
+                           stream=False, allow_redirects=False)
+        if r.status_code in (301, 302, 303, 307, 308):
+            raise BiliError(-400, "接口返回重定向，已拒绝跟随", r.headers.get("Location") or "")
         if self.verbose:
             sys.stderr.write(f"[{method}] {r.status_code} {r.url}\n")
         if want_response:
@@ -605,20 +692,40 @@ class BiliClient:
 
 
     def download_file(self, url: str, path: str, max_bytes: int | None = None,
-                      referer: str = "https://www.bilibili.com/") -> int:
-        """流式下载单个文件；支持 baseUrl 失效时由调用方换 backupUrl。"""
+                      referer: str = "https://www.bilibili.com/", resume: bool = False) -> int:
+        """流式下载单个文件；resume=True 时用 Range 续传，成功后把 .part 改名为目标文件。"""
+        assert_safe_url(url, download=True)
         os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
+        part = path + ".part" if resume else path
+        already = os.path.getsize(part) if resume and os.path.exists(part) else 0
         if self.delay:
             time.sleep(self.delay)
         headers = {"Referer": referer, "Accept": "*/*"}
-        with self.s.get(url, headers=headers, stream=True, timeout=max(self.timeout, 30)) as r:
+        if already:
+            headers["Range"] = f"bytes={already}-"
+        r = None
+        for _ in range(4):
+            assert_safe_url(url, download=True)
+            r = self.s.get(url, headers=headers, stream=True,
+                           timeout=max(self.timeout, 30), allow_redirects=False)
+            if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("Location"):
+                url = urllib.parse.urljoin(url, r.headers["Location"])
+                r.close()
+                r = None
+                continue
+            break
+        if r is None:
+            raise BiliError(-400, "下载地址重定向过多，已拒绝", url)
+        try:
             if r.status_code not in (200, 206):
                 raise BiliError(r.status_code, f"下载失败 HTTP {r.status_code}", url)
             ctype = (r.headers.get("Content-Type") or "").lower()
             if "text/html" in ctype:
                 raise BiliError(-8888, "下载地址返回 HTML，可能已过期或被风控", url)
-            total = 0
-            with open(path, "wb") as f:
+            # 服务器忽略 Range 返回 200 时，不能追加，必须从头写
+            mode = "ab" if already and r.status_code == 206 else "wb"
+            total = already if mode == "ab" else 0
+            with open(part, mode) as f:
                 for chunk in r.iter_content(chunk_size=1024 * 1024):
                     if not chunk:
                         continue
@@ -628,7 +735,11 @@ class BiliClient:
                     f.write(chunk)
             if total == 0:
                 raise BiliError(-404, "下载到 0 字节文件", url)
+            if resume and os.path.exists(part):
+                os.replace(part, path)
             return total
+        finally:
+            r.close()
 
 
 # ---------------------------------------------------------------- 归一化（把原始 JSON 变成好读的字段）
@@ -1085,7 +1196,27 @@ def cmd_playurl(c: BiliClient, a) -> dict:
 
 
 def cmd_download(c: BiliClient, a) -> dict:
-    """下载单个视频：DASH 音视频分流，ffmpeg 可用时自动合并；不做批量、不碰付费流。"""
+    """下载单个视频：DASH 音视频分流，ffmpeg 可用时自动合并；--list 只下用户显式列出的稿件。"""
+    if getattr(a, "list_file", None):
+        ids = _read_ids(a.list_file)
+        limit = max(1, min(20, getattr(a, "list_limit", 20)))
+        ids = ids[:limit]
+        if not ids:
+            raise BiliError(-400, f"{a.list_file} 里没有可用 BV/av")
+        items, errors = [], []
+        for vid in ids:
+            ns = argparse.Namespace(**vars(a))
+            ns.list_file = None
+            ns.id = vid
+            ns.name = None
+            try:
+                items.append(cmd_download(c, ns))
+            except (BiliError, ValueError, SystemExit) as e:
+                errors.append({"id": vid, "error": str(e)[:300]})
+        return compact({"list": os.path.abspath(os.path.expanduser(a.list_file)), "count": len(items),
+                        "failed": len(errors), "items": items, "errors": errors})
+    if not getattr(a, "id", None):
+        raise BiliError(-400, "需要视频 id，或用 --list 指定一个 BV/av 清单")
     view = c.view(a.id)
     pages = view.get("pages") or []
     if not pages:
@@ -1098,7 +1229,6 @@ def cmd_download(c: BiliClient, a) -> dict:
     base = a.name or f"{title} [{bvid}] P{page_no}"
     base = safe_filename(base, fallback=f"{bvid}-P{page_no}")
     out_dir = os.path.abspath(os.path.expanduser(a.out or "downloads"))
-    os.makedirs(out_dir, exist_ok=True)
 
     params = vid_param(a.id)
     params.update({"cid": cid, "qn": a.qn, "fnver": 0, "fnval": 4048, "fourk": 1})
@@ -1112,6 +1242,7 @@ def cmd_download(c: BiliClient, a) -> dict:
                     "quality": d.get("quality"), "accept_quality": d.get("accept_quality"),
                     "video": {k: best_video.get(k) for k in ("id", "height", "width", "codecs", "bandwidth")} if best_video else None,
                     "audio": {k: best_audio.get(k) for k in ("id", "bandwidth")} if best_audio else None})
+    retry = max(1, getattr(a, "retry", 2))
     if a.dry_run:
         plan["dry_run"] = True
         plan["out_dir"] = out_dir
@@ -1122,19 +1253,21 @@ def cmd_download(c: BiliClient, a) -> dict:
     saved, errors = [], []
     if d.get("durl"):
         mp4_path = os.path.join(out_dir, base + ".mp4")
-        if os.path.exists(mp4_path) and not a.overwrite:
+        if os.path.exists(mp4_path) and not a.overwrite and not a.resume:
             return compact({**plan, "files": [{"path": mp4_path, "skipped": True, "reason": "已存在"}]})
         urls = [x.get("url") for x in d["durl"] if x.get("url")]
         if not urls:
             raise BiliError(-404, "MP4 流没有可用 URL")
         if len(urls) == 1:
-            size = _download_with_backups(c, d["durl"][0], mp4_path, max_bytes)
+            size = _download_with_backups(c, d["durl"][0], mp4_path, max_bytes,
+                                          retry=retry, resume=a.resume)
             saved.append({"path": mp4_path, "bytes": size, "size": human_size(size)})
         else:
             parts = []
             for i, item in enumerate(d["durl"], 1):
                 part = os.path.join(out_dir, f"{base}.part{i}.mp4")
-                size = _download_with_backups(c, item, part, max_bytes)
+                size = _download_with_backups(c, item, part, max_bytes,
+                                              retry=retry, resume=a.resume)
                 parts.append(part)
                 saved.append({"path": part, "bytes": size, "size": human_size(size)})
             if shutil.which("ffmpeg"):
@@ -1151,11 +1284,13 @@ def cmd_download(c: BiliClient, a) -> dict:
         audio_path = None
         if not a.audio_only:
             video_path = os.path.join(out_dir, base + ".video.mp4")
-            size = _download_video(c, best_video, video_path, max_bytes)
+            size = _download_video(c, best_video, video_path, max_bytes,
+                                   retry=retry, resume=a.resume)
             saved.append({"path": video_path, "bytes": size, "size": human_size(size)})
         if best_audio and not a.video_only:
             audio_path = os.path.join(out_dir, base + ".audio.m4a")
-            size = _download_video(c, best_audio, audio_path, max_bytes)
+            size = _download_video(c, best_audio, audio_path, max_bytes,
+                                   retry=retry, resume=a.resume)
             saved.append({"path": audio_path, "bytes": size, "size": human_size(size)})
         if video_path and audio_path and not a.audio_only and not a.video_only:
             merged = os.path.join(out_dir, base + ".mp4")
@@ -1171,11 +1306,34 @@ def cmd_download(c: BiliClient, a) -> dict:
     else:
         raise BiliError(-404, "没有找到可下载的视频流")
 
+    if getattr(a, "cover", False) and view.get("pic"):
+        cover_path = os.path.join(out_dir, base + ".jpg")
+        if not os.path.exists(cover_path) or a.overwrite:
+            try:
+                cover_url = view["pic"]
+                if cover_url.startswith("http://"):
+                    cover_url = "https://" + cover_url[7:]
+                _download_with_backups(c, {"url": cover_url}, cover_path, None, retry=retry)
+                saved.append({"path": cover_path, "kind": "cover"})
+            except BiliError as e:
+                errors.append(f"封面下载失败：{e.message}")
+    if getattr(a, "metadata", False):
+        meta_path = os.path.join(out_dir, base + ".json")
+        meta = compact({
+            "bvid": bvid, "aid": view.get("aid"), "title": title, "desc": view.get("desc"),
+            "owner": view.get("owner"), "stat": view.get("stat"), "pubdate": view.get("pubdate"),
+            "pages": view.get("pages"), "download": plan, "files": saved,
+        })
+        with open(meta_path, "w", encoding="utf-8") as f:
+            json.dump(meta, f, ensure_ascii=False, indent=2)
+        saved.append({"path": meta_path, "kind": "metadata"})
+
     return compact({**plan, "out_dir": out_dir, "files": saved, "errors": errors,
                     "note": "仅用于下载自己拥有版权或已获授权的视频；不要转载或二次分发"})
 
 
-def _download_with_backups(c: BiliClient, item: dict, path: str, max_bytes: int | None) -> int:
+def _download_with_backups(c: BiliClient, item: dict, path: str, max_bytes: int | None,
+                           retry: int = 2, resume: bool = False) -> int:
     urls = [item.get("baseUrl") or item.get("base_url") or item.get("url")]
     backup = item.get("backupUrl") or item.get("backup_url") or []
     if isinstance(backup, str):
@@ -1183,18 +1341,22 @@ def _download_with_backups(c: BiliClient, item: dict, path: str, max_bytes: int 
     urls += list(backup)
     urls = [u for u in urls if u]
     last = None
-    for u in urls:
-        try:
-            return c.download_file(u, path, max_bytes=max_bytes)
-        except BiliError as e:
-            last = e
+    for attempt in range(max(1, retry)):
+        for u in urls:
+            try:
+                return c.download_file(u, path, max_bytes=max_bytes, resume=resume)
+            except BiliError as e:
+                last = e
+        if attempt + 1 < max(1, retry):
+            time.sleep(0.5 * (attempt + 1))
     raise last or BiliError(-404, "没有可用下载地址", path)
 
 
-def _download_video(c: BiliClient, item: dict, path: str, max_bytes: int | None) -> int:
-    if os.path.exists(path):
+def _download_video(c: BiliClient, item: dict, path: str, max_bytes: int | None,
+                    retry: int = 2, resume: bool = False) -> int:
+    if os.path.exists(path) and not resume:
         return os.path.getsize(path)
-    return _download_with_backups(c, item, path, max_bytes)
+    return _download_with_backups(c, item, path, max_bytes, retry=retry, resume=resume)
 
 
 def _merge_audio_video(video: str, audio: str, out: str):
@@ -1243,7 +1405,7 @@ def cmd_subtitle(c: BiliClient, a) -> dict:
         item = compact({"lan": sub.get("lan"), "lan_doc": sub.get("lan_doc"),
                         "url": url, "count": len(body), "text": text})
         if a.save:
-            fmt = (a.format or os.path.splitext(a.save)[1].lstrip(".") or "srt").lower()
+            fmt = (a.save_format or os.path.splitext(a.save)[1].lstrip(".") or "srt").lower()
             target = _unique_path(a.save, sub.get("lan") or f"sub{idx}", len(picked))
             if fmt != "txt" and not target.lower().endswith(".srt"):
                 target = os.path.splitext(target)[0] + ".srt"
@@ -1257,6 +1419,68 @@ def cmd_subtitle(c: BiliClient, a) -> dict:
     out = {"found": True, "subtitles": result}
     if saved:
         out["saved"] = saved
+    return out
+
+
+def cmd_transcript(c: BiliClient, a) -> dict:
+    """把字幕、弹幕、热评合成一份带时间轴的 Markdown/JSON，方便后续总结和切片。"""
+    view = c.view(a.id)
+    pages = view.get("pages") or []
+    if not pages:
+        raise BiliError(-404, "拿不到分P信息")
+    page_no = max(1, int(getattr(a, "page", 1) or 1))
+    page = next((p for p in pages if to_int(p.get("page")) == page_no), pages[0])
+    cid = page.get("cid")
+    title = view.get("title") or "video"
+    bvid = view.get("bvid") or str(a.id)
+
+    subs, selected = [], None
+    items = ((view.get("subtitle") or {}).get("list")) or []
+    if items:
+        selected = next((x for x in items if a.lang and a.lang in (x.get("lan") or "")), items[0])
+        url = selected.get("subtitle_url") or ""
+        if url.startswith("//"):
+            url = "https:" + url
+        if url:
+            body = c.get_json(url)
+            for seg in (body.get("body") or []):
+                subs.append({"t": round(float(seg.get("from") or 0), 2), "to": round(float(seg.get("to") or 0), 2),
+                             "text": seg.get("content") or ""})
+
+    dm = cmd_danmaku(c, argparse.Namespace(id=a.id, cid=cid, limit=getattr(a, "limit", 300) or 300,
+                                           save=None, save_format=None, raw=False))
+    timeline = [{"t": x["t"], "kind": "subtitle", "text": x["text"]} for x in subs]
+    timeline += [{"t": x["t"], "kind": "danmaku", "text": x["text"]} for x in (dm.get("danmaku") or [])]
+    timeline.sort(key=lambda x: (x["t"], x["kind"]))
+
+    comments = []
+    if not getattr(a, "no_comments", False):
+        cs = cmd_comments(c, argparse.Namespace(id=a.id, type=1, oid=None, pn=1, ps=20, sort=1,
+                                               mode=None, hot=0, save=None, save_format=None,
+                                               raw=False, all=False, max_pages=1, max_items=10))
+        comments = cs.get("replies") or []
+
+    lines = [f"# {title}", "", f"- BV：{bvid}", f"- 分P：P{page_no}", f"- 字幕：{len(subs)} 条",
+             f"- 弹幕：{len(timeline) - len(subs)} 条", f"- 热评：{len(comments)} 条", "", "## 时间轴", ""]
+    for x in timeline:
+        lines.append(f"- [{dur_str(x['t'])}] **{x['kind']}**：{x['text']}")
+    if comments:
+        lines += ["", "## 热评", ""]
+        for x in comments[:10]:
+            lines.append(f"- {x.get('user') or '匿名'}（{x.get('like', 0)} 赞）：{x.get('text') or ''}")
+    markdown = "\n".join(lines) + "\n"
+    out = compact({"bvid": bvid, "title": title, "page": page_no, "cid": cid,
+                   "subtitle_lang": selected.get("lan") if selected else None,
+                   "subtitle_count": len(subs), "danmaku_count": dm.get("total"),
+                   "comment_count": len(comments), "timeline": timeline, "comments": comments})
+    if a.save:
+        target = os.path.abspath(os.path.expanduser(a.save))
+        os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+        with open(target, "w", encoding="utf-8") as f:
+            f.write(markdown)
+        out["saved"] = target
+    else:
+        out["markdown"] = markdown
     return out
 
 
@@ -1306,16 +1530,20 @@ def cmd_comments(c: BiliClient, a) -> dict:
     """评论区：用懒加载接口 v2/reply/wbi/main（旧的 v2/reply 现在对未登录请求常常返回空）。
 
     分页靠 cursor.next 游标：第 1 页不带 next，之后把上一页的 cursor.next 作为 next 传回。
-    mode 3=按热度，mode 2=按时间。
+    mode 3=按热度，mode 2=按时间；--all 会从 --pn 开始连续翻页，并受 --max-pages/--max-items 限制。
     """
     oid = _resolve_aid(c, a.id) if a.type == 1 else a.oid
     if not oid:
         raise BiliError(-400, "非视频评论区需要用 --oid 指定目标 id")
     mode = a.mode or (2 if a.sort == 0 else 3)
     base = {"type": a.type, "oid": oid, "mode": mode, "plat": 1, "web_location": "1315875"}
-    target = max(1, a.pn)
-    cursor_next, data, hop = None, {}, 0
-    while hop < target:
+    start = max(1, a.pn)
+    max_pages = min(200, max(1, a.max_pages)) if getattr(a, "all", False) else 1
+    max_items = min(5000, max(1, a.max_items)) if getattr(a, "all", False) else 10**9
+    cursor_next, data, pages = None, {}, 0
+    all_replies, seen = [], set()
+    truncated = False
+    while pages < max_pages:
         params = dict(base)
         if cursor_next:
             params["next"] = cursor_next
@@ -1323,16 +1551,32 @@ def cmd_comments(c: BiliClient, a) -> dict:
         data = body.get("data") or {}
         cursor = data.get("cursor") or {}
         cursor_next = cursor.get("next")
-        hop += 1
+        pages += 1
+        for r in (data.get("replies") or []):
+            item = norm_comment(r)
+            key = item.get("rpid")
+            if key in seen:
+                continue
+            seen.add(key)
+            all_replies.append(item)
+            if len(all_replies) >= max_items:
+                truncated = True
+                break
+        if truncated or not getattr(a, "all", False):
+            break
         if cursor.get("is_end") or not cursor_next:
             break
+    if getattr(a, "all", False) and pages >= max_pages and cursor_next and not (cursor.get("is_end")):
+        truncated = True
     cursor = data.get("cursor") or {}
-    replies = [norm_comment(r) for r in (data.get("replies") or [])]
+    replies = all_replies if getattr(a, "all", False) else [norm_comment(r) for r in (data.get("replies") or [])]
     out = compact({
-        "oid": oid, "type": a.type, "mode": mode, "page": target,
+        "oid": oid, "type": a.type, "mode": mode, "page": start, "pages": pages,
         "total": cursor.get("all_count"),
         "has_more": not cursor.get("is_end"),
         "next": cursor_next if not cursor.get("is_end") else None,
+        "count": len(replies),
+        "truncated": truncated,
         "up_top": norm_comment(data["top"]) if (data.get("top") or {}).get("rpid") else None,
         "top_replies": [norm_comment(r) for r in (data.get("top_replies") or [])][:a.hot],
         "replies": replies,
@@ -1340,7 +1584,7 @@ def cmd_comments(c: BiliClient, a) -> dict:
     if a.raw:
         out["raw"] = data
     if a.save:
-        fmt = (a.format or os.path.splitext(a.save)[1].lstrip(".") or "csv").lower()
+        fmt = (a.save_format or os.path.splitext(a.save)[1].lstrip(".") or "csv").lower()
         target = a.save
         if fmt in ("csv", "jsonl") and not target.lower().endswith("." + fmt):
             target = os.path.splitext(target)[0] + "." + fmt
@@ -1354,30 +1598,52 @@ def cmd_comments(c: BiliClient, a) -> dict:
                 w = csv.writer(f)
                 w.writerow(["rpid", "oid", "user", "mid", "level", "time", "time_str", "like", "reply_count", "text"])
                 for x in replies:
-                    w.writerow([x.get("rpid"), x.get("oid"), x.get("user"), x.get("mid"),
+                    w.writerow([x.get("rpid"), x.get("oid"), csv_safe(x.get("user")), x.get("mid"),
                                 x.get("level"), x.get("time"), x.get("time_str"), x.get("like"),
-                                x.get("reply_count"), x.get("text")])
+                                x.get("reply_count"), csv_safe(x.get("text"))])
         out["saved"] = os.path.abspath(target)
     return out
 
 
 
 def cmd_replies(c: BiliClient, a) -> dict:
-    """楼中楼：指定根评论 rpid，取它下面的回复。oid 可以是视频 id，也可以直接给 --oid。"""
+    """楼中楼：指定根评论 rpid，取它下面的回复。--all 会连续翻页并受上限保护。"""
     oid = _resolve_aid(c, a.id) if a.id else a.oid
     if not oid:
         raise BiliError(-400, "需要视频 id，或用 --oid 指定评论区目标 id")
-    body = c.get_json(f"{API}/x/v2/reply/reply",
-                      {"type": a.type, "oid": oid, "root": a.root,
-                       "pn": a.pn, "ps": a.ps}, raw_response=True)
-    d = body.get("data") or {}
-    root = d.get("root") or {}
-    items = [norm_comment(r) for r in (d.get("replies") or [])]
+    start = max(1, a.pn)
+    max_pages = min(200, max(1, a.max_pages)) if getattr(a, "all", False) else 1
+    max_items = min(5000, max(1, a.max_items)) if getattr(a, "all", False) else 10**9
+    items, seen, pages, truncated = [], set(), 0, False
+    root, d = {}, {}
+    while pages < max_pages:
+        body = c.get_json(f"{API}/x/v2/reply/reply",
+                          {"type": a.type, "oid": oid, "root": a.root,
+                           "pn": start + pages, "ps": a.ps}, raw_response=True)
+        d = body.get("data") or {}
+        root = d.get("root") or root
+        page_items = [norm_comment(r) for r in (d.get("replies") or [])]
+        pages += 1
+        for item in page_items:
+            key = item.get("rpid")
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append(item)
+            if len(items) >= max_items:
+                truncated = True
+                break
+        if truncated or not getattr(a, "all", False) or not page_items:
+            break
+        page_info = d.get("page") or {}
+        total_page = to_int(page_info.get("count") or page_info.get("size")) if isinstance(page_info, dict) else 0
+        if total_page and start + pages > total_page:
+            break
     out = compact({
         "oid": oid, "type": a.type, "root": a.root,
-        "page": d.get("page"),
+        "page": start, "pages": pages,
         "root_comment": norm_comment(root) if root.get("rpid") else None,
-        "count": len(items), "replies": items,
+        "count": len(items), "replies": items, "truncated": truncated,
         "note": "接口单页最多返回 20 条回复",
     })
     if a.raw:
@@ -1386,18 +1652,43 @@ def cmd_replies(c: BiliClient, a) -> dict:
 
 
 def cmd_search(c: BiliClient, a) -> dict:
-    body = c.get_json(f"{API}/x/web-interface/wbi/search/type",
-                      {"search_type": a.type, "keyword": a.keyword, "page": a.page, "order": a.order},
-                      wbi=True, raw_response=True)
-    d = body.get("data") or {}
-    result = d.get("result")
-    if isinstance(result, dict):  # 直播/主播搜索返回 obj
-        items = [slim_item(x) for x in (result.get("live_room") or result.get("live_user") or [])]
-    else:
-        items = [slim_item(x) for x in (result or [])]
+    start = max(1, a.page)
+    max_pages = min(200, max(1, a.max_pages)) if getattr(a, "all", False) else 1
+    max_items = min(5000, max(1, a.max_items)) if getattr(a, "all", False) else 10**9
+    items, seen, pages, truncated = [], set(), 0, False
+    total = None
+    while pages < max_pages:
+        body = c.get_json(f"{API}/x/web-interface/wbi/search/type",
+                          {"search_type": a.type, "keyword": a.keyword,
+                           "page": start + pages, "order": a.order},
+                          wbi=True, raw_response=True)
+        d = body.get("data") or {}
+        total = d.get("numResults", total)
+        result = d.get("result")
+        if isinstance(result, dict):  # 直播/主播搜索返回 obj
+            page_items = [slim_item(x) for x in (result.get("live_room") or result.get("live_user") or [])]
+        else:
+            page_items = [slim_item(x) for x in (result or [])]
+        pages += 1
+        for item in page_items:
+            key = item.get("bvid") or item.get("id") or item.get("mid") or item.get("arcurl") or json.dumps(item, sort_keys=True)
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append(item)
+            if len(items) >= max_items:
+                truncated = True
+                break
+        if truncated or not getattr(a, "all", False) or not page_items:
+            break
+        if total and len(items) >= to_int(total):
+            break
+    if getattr(a, "all", False) and pages >= max_pages and (not total or len(items) < to_int(total)):
+        truncated = bool(page_items)
     out = compact({"type": a.type, "keyword": a.keyword,
-                   "page": d.get("page"), "pagesize": d.get("pagesize"),
-                   "total": d.get("numResults"), "items": items})
+                   "page": start, "pages": pages, "pagesize": d.get("pagesize"),
+                   "total": total, "count": len(items), "truncated": truncated,
+                   "items": items})
     if a.raw:
         out["raw"] = d
     return out
@@ -1486,48 +1777,69 @@ def cmd_user(c: BiliClient, a) -> dict:
 
 
 def cmd_user_videos(c: BiliClient, a) -> dict:
-    """用户投稿列表。
-
-    主接口 x/space/wbi/arc/search 对未登录请求极易 -412（IP 风控），
-    因此失败时自动降级到 x/series/recArchivesByKeywords（文档标注"暂未发现风控校验"）。
-    两者字段不同，这里统一归一化成同一套输出，并用 source 字段标明来源。
-    """
-    try:
-        body = c.get_json(f"{API}/x/space/wbi/arc/search",
-                          {"mid": a.mid, "pn": a.pn, "ps": a.ps, "order": a.order, "keyword": a.keyword},
-                          wbi=True, raw_response=True)
-        d = body.get("data") or {}
-        lst = d.get("list") or {}
-        vlist = [compact({"bvid": x.get("bvid"), "aid": x.get("aid"), "title": x.get("title"),
-                          "play": x.get("play"), "comment": x.get("comment"),
-                          "created": x.get("created"), "created_str": ts_str(x.get("created")),
-                          "length": x.get("length"), "cover": x.get("pic"),
-                          "description": x.get("description")})
-                 for x in (lst.get("vlist") or [])]
-        page = d.get("page") or {}
-        return compact({"source": "space/arc/search", "mid": a.mid,
-                        "page": compact({"pn": page.get("pn"), "ps": page.get("ps"),
-                                         "count": page.get("count")}),
-                        "videos": vlist})
-    except BiliError as e:
-        if e.code not in (412, -352, -403):
-            raise
-        # 降级路径：orderby 用 views 表示按播放量，其余一律 pubdate
-        orderby = "views" if a.order in ("click", "views") else "pubdate"
-        body = c.get_json(f"{API}/x/series/recArchivesByKeywords",
-                          {"mid": a.mid, "keywords": a.keyword or "", "ps": a.ps,
-                           "pn": a.pn, "orderby": orderby}, raw_response=True)
-        d = body.get("data") or {}
-        vlist = [compact({"bvid": x.get("bvid"), "aid": x.get("aid"), "title": x.get("title"),
-                          "play": (x.get("stat") or {}).get("view"),
-                          "created": x.get("pubdate"), "created_str": ts_str(x.get("pubdate")),
-                          "length": dur_str(x.get("duration")), "cover": x.get("pic"),
-                          "description": x.get("desc")})
-                 for x in (d.get("archives") or [])]
-        page = d.get("page") or {}
-        return compact({"source": "series/recArchivesByKeywords（主接口被风控后自动降级）",
-                        "mid": a.mid, "page": page, "videos": vlist})
-
+    """用户投稿列表；--all 连续翻页。主接口被 -412 时自动降级到 series 接口。"""
+    start = max(1, a.pn)
+    max_pages = min(200, max(1, a.max_pages)) if getattr(a, "all", False) else 1
+    max_items = min(5000, max(1, a.max_items)) if getattr(a, "all", False) else 10**9
+    items, seen, pages, truncated = [], set(), 0, False
+    source = "space/arc/search"
+    fallback = False
+    page_info = {}
+    while pages < max_pages:
+        pn = start + pages
+        try:
+            if fallback:
+                raise BiliError(-412, "fallback")
+            body = c.get_json(f"{API}/x/space/wbi/arc/search",
+                              {"mid": a.mid, "pn": pn, "ps": a.ps, "order": a.order, "keyword": a.keyword},
+                              wbi=True, raw_response=True)
+            d = body.get("data") or {}
+            lst = d.get("list") or {}
+            page_items = [compact({"bvid": x.get("bvid"), "aid": x.get("aid"), "title": x.get("title"),
+                                   "play": x.get("play"), "comment": x.get("comment"),
+                                   "created": x.get("created"), "created_str": ts_str(x.get("created")),
+                                   "length": x.get("length"), "cover": x.get("pic"),
+                                   "description": x.get("description")})
+                          for x in (lst.get("vlist") or [])]
+            page_info = d.get("page") or {}
+        except BiliError as e:
+            if not fallback and e.code not in (412, -352, -403):
+                raise
+            if not fallback:
+                fallback = True
+                source = "series/recArchivesByKeywords（主接口被风控后自动降级）"
+            orderby = "views" if a.order in ("click", "views") else "pubdate"
+            body = c.get_json(f"{API}/x/series/recArchivesByKeywords",
+                              {"mid": a.mid, "keywords": a.keyword or "", "ps": a.ps,
+                               "pn": pn, "orderby": orderby}, raw_response=True)
+            d = body.get("data") or {}
+            page_items = [compact({"bvid": x.get("bvid"), "aid": x.get("aid"), "title": x.get("title"),
+                                   "play": (x.get("stat") or {}).get("view"),
+                                   "created": x.get("pubdate"), "created_str": ts_str(x.get("pubdate")),
+                                   "length": dur_str(x.get("duration")), "cover": x.get("pic"),
+                                   "description": x.get("desc")})
+                          for x in (d.get("archives") or [])]
+            page_info = d.get("page") or {}
+        pages += 1
+        for item in page_items:
+            key = item.get("bvid") or item.get("aid") or json.dumps(item, sort_keys=True)
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append(item)
+            if len(items) >= max_items:
+                truncated = True
+                break
+        if truncated or not getattr(a, "all", False) or not page_items:
+            break
+        total = to_int(page_info.get("count")) if isinstance(page_info, dict) else 0
+        if total and len(items) >= total:
+            break
+    if getattr(a, "all", False) and pages >= max_pages and (not total or len(items) < total):
+        truncated = bool(page_items)
+    return compact({"source": source, "mid": a.mid,
+                    "page": start, "pages": pages, "page_info": page_info,
+                    "count": len(items), "truncated": truncated, "videos": items})
 
 
 def cmd_user_audios(c: BiliClient, a) -> dict:
@@ -1745,6 +2057,88 @@ def cmd_live_recommend(c: BiliClient, a) -> dict:
     return out
 
 
+def cmd_live_watch(c: BiliClient, a) -> dict:
+    """轮询直播间状态并与上次快照对比，输出开播/下播/标题变化；适合定时任务。"""
+    state_path = os.path.abspath(os.path.expanduser(a.state))
+    old = {"rooms": {}}
+    try:
+        with open(state_path, encoding="utf-8") as f:
+            old = json.load(f)
+    except Exception:
+        pass
+    old_rooms = old.get("rooms") or {}
+    had_state = bool(old_rooms)
+    rooms, changes = [], []
+    for rid in a.room_ids:
+        try:
+            info = cmd_live(c, argparse.Namespace(room_id=int(rid), raw=False))
+        except (BiliError, ValueError) as e:
+            rooms.append({"room_id": rid, "error": str(e)[:200]})
+            continue
+        key = str(info.get("room_id") or rid)
+        prev = old_rooms.get(key) or {}
+        now_status = info.get("live_status")
+        prev_status = prev.get("live_status")
+        if prev and prev_status != now_status:
+            if prev_status != 1 and now_status == 1:
+                changes.append({"room_id": key, "event": "live_started", "title": info.get("title"),
+                                "url": info.get("url")})
+            elif prev_status == 1 and now_status != 1:
+                changes.append({"room_id": key, "event": "live_ended", "title": info.get("title")})
+        if prev and prev.get("title") != info.get("title"):
+            changes.append({"room_id": key, "event": "title_changed",
+                            "from": prev.get("title"), "to": info.get("title")})
+        rooms.append(info)
+        old_rooms[key] = {"live_status": now_status, "title": info.get("title"),
+                          "uid": info.get("uid"), "checked_at": int(time.time())}
+    os.makedirs(os.path.dirname(state_path) or ".", exist_ok=True)
+    with open(state_path, "w", encoding="utf-8") as f:
+        json.dump({"updated_at": int(time.time()), "rooms": old_rooms}, f, ensure_ascii=False, indent=2)
+    try:
+        os.chmod(state_path, 0o600)
+    except OSError:
+        pass
+    return compact({"state": state_path, "first_run": not had_state, "count": len(rooms),
+                    "changes": changes, "rooms": rooms})
+
+
+def cmd_live_record(c: BiliClient, a) -> dict:
+    """录制直播流到本地；必须显式 --yes，默认只录 60 秒，仅限有权录制的内容。"""
+    duration = max(1, min(300, int(a.duration)))
+    stream = cmd_live_playurl(c, argparse.Namespace(cid=a.room_id, platform=a.platform,
+                                                   qn=a.qn, raw=False))
+    urls = stream.get("urls") or []
+    if not urls:
+        raise BiliError(-404, "直播没有可用流地址（可能未开播）")
+    url = assert_safe_url(urls[0].get("url"), download=True)
+    out_dir = os.path.abspath(os.path.expanduser(a.out))
+    name = safe_filename(f"live-{a.room_id}-{datetime.now(CST).strftime('%Y%m%d-%H%M%S')}.flv", "live.flv")
+    target = os.path.join(out_dir, name)
+    ffmpeg = shutil.which("ffmpeg")
+    plan = compact({"room_id": a.room_id, "duration": duration, "out": target,
+                    "stream": {"quality": stream.get("current_quality"), "format": a.platform}})
+    if not a.yes:
+        plan.update({"dry_run": True, "note": "录制会写文件；确认后加 --yes 才会调用 ffmpeg",
+                     "ffmpeg": bool(ffmpeg)})
+        return plan
+    if not ffmpeg:
+        raise BiliError(-404, "没有 ffmpeg，无法录制直播流")
+    os.makedirs(out_dir, exist_ok=True)
+    headers = f"Referer: https://live.bilibili.com/\r\nUser-Agent: {DEFAULT_UA}\r\n"
+    cmd = [ffmpeg, "-y", "-headers", headers, "-i", url, "-c", "copy", "-t", str(duration), target]
+    try:
+        proc = subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                              timeout=duration + 30)
+    except subprocess.TimeoutExpired:
+        raise BiliError(-500, f"ffmpeg 超过 {duration + 30}s 未结束")
+    except subprocess.CalledProcessError as e:
+        tail = (e.stderr or b"").decode("utf-8", errors="replace")[-500:]
+        raise BiliError(-500, f"ffmpeg 录制失败：{tail or e}")
+    size = os.path.getsize(target) if os.path.exists(target) else 0
+    plan.update({"ok": bool(size), "bytes": size, "size": human_size(size), "path": target})
+    return plan
+
+
 def cmd_bangumi(c: BiliClient, a) -> dict:
     params = {"season_id": a.season_id} if a.season_id else {"ep_id": a.ep_id}
     body = c.get_json(f"{API}/pgc/view/web/season", params, raw_response=True)
@@ -1867,21 +2261,41 @@ def cmd_dynamic(c: BiliClient, a) -> dict:
 
 
 def cmd_fav(c: BiliClient, a) -> dict:
-    body = c.get_json(f"{API}/x/v3/fav/resource/list",
-                      {"media_id": a.media_id, "pn": a.pn, "ps": a.ps, "platform": "web"},
-                      raw_response=True)
-    d = body.get("data") or {}
-    info = d.get("info") or {}
-    medias = [compact({"bvid": x.get("bvid"), "title": x.get("title"), "cover": x.get("cover"),
-                       "duration": x.get("duration"),
-                       "upper": (x.get("upper") or {}).get("name"),
-                       "play": (x.get("cnt_info") or {}).get("play"),
-                       "fav_time": x.get("fav_time"), "fav_time_str": ts_str(x.get("fav_time")),
-                       "url": f"https://www.bilibili.com/video/{x.get('bvid')}"})
-              for x in (d.get("medias") or [])]
-    return compact({"media_id": a.media_id, "title": info.get("title"),
-                    "media_count": info.get("media_count"), "has_more": d.get("has_more"),
-                    "items": medias})
+    start = max(1, a.pn)
+    max_pages = min(200, max(1, a.max_pages)) if getattr(a, "all", False) else 1
+    max_items = min(5000, max(1, a.max_items)) if getattr(a, "all", False) else 10**9
+    items, pages, truncated = [], 0, False
+    title, media_count, has_more, info = None, None, None, {}
+    while pages < max_pages:
+        body = c.get_json(f"{API}/x/v3/fav/resource/list",
+                          {"media_id": a.media_id, "pn": start + pages, "ps": a.ps, "platform": "web"},
+                          raw_response=True)
+        d = body.get("data") or {}
+        info = d.get("info") or info
+        title = info.get("title") or title
+        media_count = info.get("media_count", media_count)
+        has_more = bool(d.get("has_more"))
+        page_items = [compact({"bvid": x.get("bvid"), "title": x.get("title"), "cover": x.get("cover"),
+                               "duration": x.get("duration"),
+                               "upper": (x.get("upper") or {}).get("name"),
+                               "play": (x.get("cnt_info") or {}).get("play"),
+                               "fav_time": x.get("fav_time"), "fav_time_str": ts_str(x.get("fav_time")),
+                               "url": f"https://www.bilibili.com/video/{x.get('bvid')}"})
+                      for x in (d.get("medias") or [])]
+        pages += 1
+        items.extend(page_items)
+        if len(items) >= max_items:
+            items = items[:max_items]
+            truncated = True
+            break
+        if not getattr(a, "all", False) or not has_more or not page_items:
+            break
+    if getattr(a, "all", False) and pages >= max_pages and has_more:
+        truncated = True
+    return compact({"media_id": a.media_id, "title": title,
+                    "media_count": media_count, "has_more": has_more,
+                    "page": start, "pages": pages, "count": len(items),
+                    "truncated": truncated, "items": items})
 
 
 def cmd_fav_info(c: BiliClient, a) -> dict:
@@ -1974,7 +2388,7 @@ def cmd_danmaku(c: BiliClient, a) -> dict:
         items = items[:a.limit]
     out = {"cid": cid, "total": total, "returned": len(items), "danmaku": items}
     if a.save:
-        fmt = (a.format or os.path.splitext(a.save)[1].lstrip(".") or "ass").lower()
+        fmt = (a.save_format or os.path.splitext(a.save)[1].lstrip(".") or "ass").lower()
         target = a.save
         if fmt in ("ass", "txt", "csv") and not target.lower().endswith("." + fmt):
             target = os.path.splitext(target)[0] + "." + fmt
@@ -1987,7 +2401,7 @@ def cmd_danmaku(c: BiliClient, a) -> dict:
                 w.writerow(["time", "mode", "size", "color", "send_time", "text"])
                 for x in items:
                     w.writerow([x.get("t"), x.get("mode"), x.get("size"), x.get("color"),
-                                x.get("send_time"), x.get("text")])
+                                x.get("send_time"), csv_safe(x.get("text"))])
             content = None
         else:
             content = "".join(f"[{dur_str(x.get('t'))}] {x.get('text')}\n" for x in items)
@@ -2271,9 +2685,64 @@ def _load_daily_rows(path: str, days: int, type_filter: int | None) -> list[dict
     return rows
 
 
+def _report_html(title, dates, types, totals, daily, top, name, compare=None) -> str:
+    """生成离线的创作者报告 HTML：内联 CSS + 纯 div 条形图，不依赖 CDN/JS。"""
+    esc = html.escape
+    colors = ["#00a1d6", "#fb7299", "#ffb347", "#7bc96f", "#9b8cff", "#ff7f50", "#36cfc9", "#bfbfbf"]
+    max_day = max((sum(v.values()) for v in daily.values()), default=1) or 1
+    bars = []
+    for d in dates:
+        total = sum(daily.get(d, {}).values())
+        pct = max(1, int(total / max_day * 100)) if total else 1
+        bars.append(f'<div class="bar"><b>{esc(d)}</b><span style="width:{pct}%"></span><i>{total:,}</i></div>')
+    metric_rows = "".join(
+        f"<tr><td>{esc(name(t))}</td><td>{totals.get(t, 0):,}</td></tr>" for t in types)
+    top_rows = "".join(
+        f"<tr><td>{esc(str(x.get('bvid') or ''))}</td><td>{esc(str(x.get('title') or ''))}</td>"
+        f"<td>{esc(name(x.get('type')))}</td><td>{x.get('incr', 0):,}</td></tr>" for x in top)
+    compare_html = ""
+    if compare:
+        rows = []
+        for t in sorted(set(totals) | set(compare.get("totals", {}))):
+            cur = totals.get(t, 0); prev = compare.get("totals", {}).get(t, 0)
+            delta = cur - prev
+            pct = f"{delta / prev * 100:+.1f}%" if prev else "—"
+            rows.append(f"<tr><td>{esc(name(t))}</td><td>{cur:,}</td><td>{prev:,}</td>"
+                        f"<td class=\"{ 'up' if delta >= 0 else 'down' }\">{delta:+,}</td><td>{pct}</td></tr>")
+        compare_html = ('<h2>环比</h2><table><thead><tr><th>指标</th><th>本期</th><th>上期</th>'
+                        '<th>变化</th><th>幅度</th></tr></thead><tbody>' + "".join(rows) + "</tbody></table>")
+    legend = "".join(f'<span><i style="background:{colors[i%len(colors)]}"></i>{esc(name(t))}</span>'
+                     for i, t in enumerate(types))
+    return f"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>{esc(title)}</title>
+<style>
+body{{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:0;background:#f6f7f9;color:#222}}
+main{{max-width:980px;margin:0 auto;padding:32px 18px}}
+h1{{font-size:26px;margin:0 0 8px}} h2{{font-size:18px;margin:28px 0 10px}}
+.card{{background:#fff;border-radius:14px;padding:18px;margin:14px 0;box-shadow:0 1px 3px #0001}}
+.meta{{color:#666;font-size:13px}} .total{{font-size:32px;font-weight:700;color:#00a1d6}}
+.bar{{display:grid;grid-template-columns:100px 1fr 72px;gap:8px;align-items:center;margin:8px 0;font-size:13px}}
+.bar span{{display:block;height:14px;background:#00a1d6;border-radius:7px;min-width:4px}}
+.bar i{{text-align:right;color:#666;font-style:normal}}
+table{{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden}}
+th,td{{padding:9px 12px;border-bottom:1px solid #eee;text-align:left;font-size:13px}}
+th{{background:#fafafa;color:#666}} .up{{color:#0a8f4b}} .down{{color:#d4380d}}
+.legend span{{margin-right:16px;font-size:12px;color:#666}} .legend i{{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}}
+</style></head><body><main>
+<h1>{esc(title)}</h1><p class="meta">范围 {esc(dates[0])} 至 {esc(dates[-1])}，共 {len(dates)} 天</p>
+<div class="card"><div class="total">{sum(totals.values()):,}</div><div class="meta">总增量</div></div>
+<h2>每日增量</h2><div class="card">{''.join(bars)}</div>
+<h2>指标汇总</h2><table><thead><tr><th>指标</th><th>增量</th></tr></thead><tbody>{metric_rows}</tbody></table>
+{compare_html}
+<h2>单稿 Top</h2><table><thead><tr><th>BV</th><th>标题</th><th>指标</th><th>增量</th></tr></thead><tbody>{top_rows}</tbody></table>
+<p class="meta">{legend}<br>由 bilibili-skill 本地生成，不额外请求接口。</p>
+</main></body></html>"""
+
+
 def cmd_creator_report(c: BiliClient, a) -> dict:
-    """把 creator-daily 的 JSONL 汇总成 Markdown 周报/月报，不请求接口。"""
-    rows = _load_daily_rows(a.store, a.days, None if a.type == 0 else a.type)
+    """把 creator-daily 的 JSONL 汇总成 Markdown/HTML 周报或月报，可按上一周期做环比。"""
+    type_filter = None if a.type == 0 else a.type
+    rows = _load_daily_rows(a.store, a.days, type_filter)
     if not rows:
         return {"found": False, "store": os.path.abspath(os.path.expanduser(a.store)),
                 "note": "没有历史记录；先跑 creator-daily 逐日累积"}
@@ -2293,11 +2762,37 @@ def cmd_creator_report(c: BiliClient, a) -> dict:
         per_video[key]["incr"] += to_int(r.get("incr"))
     top = sorted(per_video.values(), key=lambda x: -x["incr"])[:max(1, a.limit)]
     name = lambda t: TREND_TYPES.get(t, str(t))
+
+    compare = None
+    if getattr(a, "compare", False):
+        all_rows = _load_daily_rows(a.store, 0, type_filter)
+        all_dates = sorted({str(r.get("date")) for r in all_rows})
+        try:
+            latest = datetime.strptime(all_dates[-1], "%Y-%m-%d")
+            days = max(1, a.days)
+            cur_start = (latest - timedelta(days=days - 1)).strftime("%Y-%m-%d")
+            prev_end = (datetime.strptime(cur_start, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
+            prev_start = (datetime.strptime(prev_end, "%Y-%m-%d") - timedelta(days=days - 1)).strftime("%Y-%m-%d")
+            prev_rows = [r for r in all_rows if prev_start <= str(r.get("date")) <= prev_end]
+            prev_types = sorted({to_int(r.get("type")) for r in prev_rows if to_int(r.get("type"))})
+            prev_totals = {t: sum(to_int(r.get("incr")) for r in prev_rows if to_int(r.get("type")) == t) for t in prev_types}
+            compare = {"start": prev_start, "end": prev_end, "totals": prev_totals,
+                       "days": len({str(r.get("date")) for r in prev_rows})}
+        except (ValueError, IndexError):
+            compare = None
     lines = ["# B站创作数据报告", "",
              f"- 范围：{dates[0]} 至 {dates[-1]}（{len(dates)} 天）",
              f"- 记录数：{len(rows)}", "", "## 总增量", "",
              "| 指标 | 增量 |", "|---|---:|"]
     lines += [f"| {name(t)} | {totals[t]:,} |" for t in types]
+    if compare:
+        lines += ["", f"## 环比（{compare['start']} 至 {compare['end']}）", "",
+                  "| 指标 | 本期 | 上期 | 变化 | 幅度 |", "|---|---:|---:|---:|---:|"]
+        for t in sorted(set(types) | set(compare["totals"])):
+            cur, prev = totals.get(t, 0), compare["totals"].get(t, 0)
+            delta = cur - prev
+            pct = f"{delta / prev * 100:+.1f}%" if prev else "—"
+            lines.append(f"| {name(t)} | {cur:,} | {prev:,} | {delta:+,} | {pct} |")
     lines += ["", "## 每日增量", "", "| 日期 | " + " | ".join(name(t) for t in types) + " |",
               "|---|" + "|".join("---:" for _ in types) + "|"]
     for d in dates:
@@ -2305,14 +2800,19 @@ def cmd_creator_report(c: BiliClient, a) -> dict:
     lines += ["", "## 单稿 Top", "", "| BV | 标题 | 指标 | 增量 |", "|---|---|---|---:|"]
     lines += [f"| {x['bvid']} | {x['title'] or ''} | {name(x['type'])} | {x['incr']:,} |" for x in top]
     markdown = "\n".join(lines) + "\n"
+    html_out = _report_html("B站创作数据报告", dates, types, totals, daily, top, name, compare) \
+        if (getattr(a, "html", False) or (a.out and a.out.lower().endswith((".html", ".htm")))) else None
     out = compact({"found": True, "store": os.path.abspath(os.path.expanduser(a.store)),
-                   "dates": dates, "types": types, "totals": totals, "top": top})
+                   "dates": dates, "types": types, "totals": totals, "top": top,
+                   "compare": compare, "format": "html" if html_out else "markdown"})
     if a.out:
         target = os.path.abspath(os.path.expanduser(a.out))
         os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
         with open(target, "w", encoding="utf-8") as f:
-            f.write(markdown)
+            f.write(html_out if html_out else markdown)
         out["out"] = target
+    elif html_out:
+        out["html"] = html_out
     else:
         out["markdown"] = markdown
     return out
@@ -2856,6 +3356,9 @@ def cmd_login_import(c: BiliClient, a) -> dict:
     if not ck.get("SESSDATA"):
         raise BiliError(-400, "缺少 SESSDATA，这不是有效的登录态")
     target = save_cookies(ck, a.cookie_file or DEFAULT_COOKIE_PATH)
+    profile_target = None
+    if getattr(a, "profile", None):
+        profile_target = save_cookies(ck, _profile_path(a.profile))
     # 落盘后立刻用这份 cookie 验证一次，避免"看起来导入成功其实已过期"
     c.s.cookies.clear()
     c.apply_cookies(ck)
@@ -2863,6 +3366,7 @@ def cmd_login_import(c: BiliClient, a) -> dict:
         c._ensure_buvid()
     return compact({
         "saved_to": target,
+        "profile_saved_to": profile_target,
         "accounts_in_file": len(accounts),
         "selected_mid": chosen["mid"],
         "cookie_names": sorted(ck),
@@ -2884,6 +3388,73 @@ def cmd_login_clear(c: BiliClient, a) -> dict:
         os.remove(path)
         removed = True
     return {"removed": removed, "path": path}
+
+
+def _profile_path(name: str) -> str:
+    """账号别名只允许字母数字._-，避免路径穿越；统一存到 ~/.bilibili-skill/accounts。"""
+    clean = re.sub(r"[^0-9A-Za-z._-]+", "-", (name or "").strip()).strip(".-")
+    if not clean:
+        raise BiliError(-400, "账号别名不能为空，只能使用字母/数字/._-")
+    return os.path.join(ACCOUNT_DIR, clean + ".txt")
+
+
+def _profile_files() -> list[dict]:
+    rows = []
+    if not os.path.isdir(ACCOUNT_DIR):
+        return rows
+    for name in sorted(os.listdir(ACCOUNT_DIR)):
+        path = os.path.join(ACCOUNT_DIR, name)
+        if not os.path.isfile(path) or not name.endswith(".txt"):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                accounts = parse_accounts(f.read())
+            ck = accounts[0]["cookies"] if accounts else {}
+            rows.append({"name": name[:-4], "path": path, "mid": accounts[0].get("mid") if accounts else None,
+                         "cookie_names": sorted(ck), "has_sessdata": bool(ck.get("SESSDATA")),
+                         "mtime": int(os.path.getmtime(path))})
+        except Exception:
+            rows.append({"name": name[:-4], "path": path, "error": "无法解析"})
+    return rows
+
+
+def cmd_login_list(c: BiliClient, a) -> dict:
+    """列出本地账号档案，不打印任何 Cookie 值。"""
+    rows = _profile_files()
+    default = os.path.abspath(DEFAULT_COOKIE_PATH)
+    return {"account_dir": ACCOUNT_DIR, "count": len(rows),
+            "accounts": [{**x, "is_default": os.path.abspath(x["path"]) == default} for x in rows]}
+
+
+def cmd_login_use(c: BiliClient, a) -> dict:
+    """把某个账号档案切到默认登录态；不加 --yes 只返回将要做的事。"""
+    path = _profile_path(a.name)
+    if not os.path.exists(path):
+        raise BiliError(-404, f"账号档案不存在：{a.name}")
+    with open(path, encoding="utf-8") as f:
+        accounts = parse_accounts(f.read())
+    if not accounts or not accounts[0]["cookies"].get("SESSDATA"):
+        raise BiliError(-400, f"账号档案没有有效 SESSDATA：{a.name}")
+    target = a.cookie_file or DEFAULT_COOKIE_PATH
+    plan = compact({"name": a.name, "source": path, "target": target,
+                    "mid": accounts[0].get("mid"), "cookie_names": sorted(accounts[0]["cookies"])})
+    if not a.yes:
+        plan.update({"dry_run": True, "note": "加 --yes 才会覆盖目标登录态文件"})
+        return plan
+    save_cookies(accounts[0]["cookies"], target)
+    plan.update({"switched": True})
+    return plan
+
+
+def cmd_login_remove(c: BiliClient, a) -> dict:
+    """删除一个账号档案；必须 --yes。"""
+    path = _profile_path(a.name)
+    if not os.path.exists(path):
+        raise BiliError(-404, f"账号档案不存在：{a.name}")
+    if not a.yes:
+        return {"name": a.name, "path": path, "dry_run": True, "note": "加 --yes 才会删除档案"}
+    os.remove(path)
+    return {"name": a.name, "path": path, "removed": True}
 
 
 def cmd_login_qr(c: BiliClient, a) -> dict:
@@ -3306,6 +3877,34 @@ def cmd_server_time(c: BiliClient, a) -> dict:
     return out
 
 
+def cmd_cache(c: BiliClient, a) -> dict:
+    """本地缓存维护：stats 看占用，clear 清理（clear 必须带 --yes 才真删）。"""
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    files = []
+    for root, _, names in os.walk(CACHE_DIR):
+        for name in names:
+            path = os.path.join(root, name)
+            try:
+                files.append({"path": path, "bytes": os.path.getsize(path)})
+            except OSError:
+                pass
+    total = sum(x["bytes"] for x in files)
+    out = {"cache_dir": CACHE_DIR, "files": len(files), "bytes": total, "size": human_size(total)}
+    if a.action == "clear":
+        if not a.yes:
+            out.update({"dry_run": True, "note": "加 --yes 才会删除缓存；只删缓存目录里的文件"})
+            return out
+        removed, errors = 0, []
+        for x in files:
+            try:
+                os.remove(x["path"])
+                removed += 1
+            except OSError as e:
+                errors.append(str(e))
+        out.update({"removed": removed, "errors": errors})
+    return out
+
+
 def cmd_doctor(c: BiliClient, a) -> dict:
     """自检：网络、登录态、WBI、依赖、ffmpeg、缓存目录与服务器时间偏差。"""
     checks = []
@@ -3436,14 +4035,16 @@ def cmd_api(c: BiliClient, a) -> dict:
         form = _collect_kv(a.form) if a.form else None
         if c.csrf and "csrf" not in params and method in ("POST", "PUT", "DELETE"):
             params["csrf"] = c.csrf
-        plan = _write(c, a, method, "https://" + url, params=params, body=body, form=form,
+        target_url = assert_safe_url("https://" + url)
+        plan = _write(c, a, method, target_url, params=params, body=body, form=form,
                       note=f"{title}（文档 {slug}）")
         if plan.get("dry_run"):
             return plan
         plan.update({"slug": slug, "title": title, "group": group, "cookie_hint": bool(cookie_hint)})
         return plan
     use_wbi = (not a.no_wbi) and (a.wbi or bool(wbi_hint))
-    body = c.get_json("https://" + url, params, wbi=use_wbi, raw_response=True)
+    target_url = assert_safe_url("https://" + url)
+    body = c.get_json(target_url, params, wbi=use_wbi, raw_response=True)
     if a.raw:
         return body
     return compact({"slug": slug, "title": title, "group": group, "url": "https://" + url,
@@ -3454,14 +4055,77 @@ def cmd_api(c: BiliClient, a) -> dict:
 
 def cmd_raw(c: BiliClient, a) -> dict:
     """透传任意接口：给文档里没封装成子命令的端点留的后门。"""
+    url = assert_safe_url(a.url)
     params = {}
     for kv in a.param or []:
         if "=" not in kv:
             raise SystemExit(f"--param 需要 k=v 形式：{kv}")
         k, v = kv.split("=", 1)
         params[k] = v
-    body = c.get_json(a.url, params, wbi=a.wbi, raw_response=True)
+    body = c.get_json(url, params, wbi=a.wbi, raw_response=True)
     return body if a.raw else {"code": body.get("code"), "data": body.get("data", body.get("result"))}
+
+
+# ---------------------------------------------------------------- 输出视图 / 补全
+
+def _cell(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (dict, list)):
+        value = json.dumps(value, ensure_ascii=False)
+    text = str(value).replace("\n", " ").replace("\r", " ")
+    return text[:120] + ("…" if len(text) > 120 else "")
+
+
+def _rows_for(out):
+    if isinstance(out, list):
+        return out if all(isinstance(x, dict) for x in out) else None
+    if isinstance(out, dict):
+        for key, value in out.items():
+            if isinstance(value, list) and value and all(isinstance(x, dict) for x in value):
+                return value
+    return None
+
+
+def render_output(out, fmt: str = "json", pretty: bool = False) -> str:
+    if fmt == "json":
+        return json.dumps(out, ensure_ascii=False, indent=2 if pretty else None)
+    rows = _rows_for(out)
+    if not rows:
+        rows = [{"字段": k, "值": _cell(v)} for k, v in (out.items() if isinstance(out, dict) else [("结果", out)])]
+    columns = []
+    for row in rows:
+        for key in row:
+            if key not in columns:
+                columns.append(key)
+    columns = columns[:12]
+    data = [[_cell(row.get(c)) for c in columns] for row in rows[:200]]
+    if fmt == "markdown":
+        lines = ["| " + " | ".join(columns) + " |", "|" + "|".join("---" for _ in columns) + "|"]
+        for row in data:
+            lines.append("| " + " | ".join(x.replace("|", "\\|") for x in row) + " |")
+        return "\n".join(lines)
+    widths = [max(len(str(c)), *(len(row[i]) for row in data)) for i, c in enumerate(columns)] if data else [len(str(c)) for c in columns]
+    def line(values):
+        return " | ".join(str(v).ljust(widths[i]) for i, v in enumerate(values))
+    head = line(columns)
+    sep = "-+-".join("-" * w for w in widths)
+    return "\n".join([head, sep] + [line(row) for row in data])
+
+
+def cmd_completion(c: BiliClient, a) -> dict:
+    names = sorted(build_parser()._subparsers._group_actions[0].choices)
+    words = " ".join(names)
+    if a.shell == "zsh":
+        script = f'compctl -k "{words}" bili'
+    elif a.shell == "fish":
+        script = f'complete -c bili -f -a "{words}"'
+    else:
+        script = ("_bili_complete() {\n"
+                  "  local cur=\"${COMP_WORDS[COMP_CWORD]}\"\n"
+                  f"  COMPREPLY=( $(compgen -W \"{words}\" -- \"$cur\") )\n"
+                  "}\ncomplete -F _bili_complete bili")
+    return {"shell": a.shell, "commands": len(names), "script": script}
 
 
 # ---------------------------------------------------------------- CLI 装配
@@ -3474,18 +4138,26 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--referer", default="https://www.bilibili.com/")
     common.add_argument("--timeout", type=int, default=15)
     common.add_argument("--delay", type=float, default=0.2, help="每次请求前的等待秒数，防连击")
+    common.add_argument("--no-cache", action="store_true", help="不读 WBI/view 缓存，强制重新请求")
     common.add_argument("--pretty", action="store_true", help="缩进输出")
     common.add_argument("--raw", action="store_true", help="附带接口原始 JSON（raw 字段）")
     common.add_argument("-v", "--verbose", action="store_true", help="打印请求 URL 到 stderr")
 
     p = argparse.ArgumentParser(description="B 站公开数据查询 CLI", parents=[common])
     p.add_argument("--version", action="version", version=f"bili.py {VERSION}")
+    p.add_argument("--format", choices=("json", "table", "markdown"), default="json",
+                   help="输出视图：json（默认）/table/markdown；export 子命令的 --format 仍表示导出格式")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def add(name, help_text, fn):
         sp = sub.add_parser(name, help=help_text, parents=[common])
         sp.set_defaults(fn=fn)
         return sp
+
+    def add_all(sp, pages=50, items=500):
+        sp.add_argument("--all", action="store_true", help="连续翻页，直到结束或触发上限")
+        sp.add_argument("--max-pages", type=int, default=pages, help=f"最多翻几页，默认 {pages}")
+        sp.add_argument("--max-items", type=int, default=items, help=f"最多收几条，默认 {items}")
 
     sp = add("video", "视频详情（wbi/view）", cmd_video)
     sp.add_argument("id", help="bvid / avid / 视频链接")
@@ -3510,7 +4182,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--fnval", type=int, default=4048, help="视频流格式：16=DASH 1=MP4 4048=DASH+全部特性")
 
     sp = add("download", "下载单个视频（DASH/MP4，ffmpeg 自动合并；仅限授权内容）", cmd_download)
-    sp.add_argument("id", help="bvid / avid / 视频链接")
+    sp.add_argument("id", nargs="?", help="bvid / avid / 视频链接；用 --list 时可省略")
     sp.add_argument("--page", type=int, default=1, help="分P，默认 1")
     sp.add_argument("--out", default="downloads", help="输出目录，默认 ./downloads")
     sp.add_argument("--name", help="自定义文件名（不含扩展名）")
@@ -3521,12 +4193,26 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--overwrite", action="store_true", help="覆盖已存在文件")
     sp.add_argument("--keep-parts", action="store_true", help="合并后保留分离音视频/分片")
     sp.add_argument("--dry-run", action="store_true", help="只预览选流结果，不下载")
+    sp.add_argument("--resume", action="store_true", help="断点续传：先写 .part，成功后改名")
+    sp.add_argument("--retry", type=int, default=2, help="CDN 失败重试次数，默认 2")
+    sp.add_argument("--cover", action="store_true", help="下载封面到 <base>.jpg")
+    sp.add_argument("--metadata", action="store_true", help="写入 <base>.json 元数据")
+    sp.add_argument("--list", dest="list_file", help="显式 BV/av 清单文件，每行一个；最多 20 条")
+    sp.add_argument("--list-limit", type=int, default=20, help="清单最多处理几条，默认 20")
 
     sp = add("subtitle", "字幕文本（视频详情 subtitle.list + 字幕 JSON）", cmd_subtitle)
     sp.add_argument("id")
     sp.add_argument("--lang", default=None, help="语言过滤，如 zh-CN / ai-zh")
     sp.add_argument("--save", help="导出文件路径；多语言时自动加语言后缀")
-    sp.add_argument("--format", choices=("srt", "txt"), default=None, help="导出格式，默认按扩展名/ srt")
+    sp.add_argument("--format", dest="save_format", choices=("srt", "txt"), default=None, help="导出格式，默认按扩展名/ srt")
+
+    sp = add("transcript", "字幕+弹幕+热评合成带时间轴的 Markdown", cmd_transcript)
+    sp.add_argument("id")
+    sp.add_argument("--page", type=int, default=1, help="分P，默认 1")
+    sp.add_argument("--lang", default=None, help="字幕语言过滤，如 zh-CN / ai-zh")
+    sp.add_argument("--limit", type=int, default=300, help="最多取多少条弹幕，默认 300")
+    sp.add_argument("--no-comments", action="store_true", help="不抓热评")
+    sp.add_argument("--save", help="写入 Markdown 文件；不填直接输出 markdown 字段")
 
     sp = add("tags", "视频 TAG（view/detail/tag）", cmd_tags)
     sp.add_argument("id")
@@ -3575,8 +4261,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--sort", type=int, default=1, help="0=按时间 1=按热度")
     sp.add_argument("--mode", type=int, help="直接指定 mode：2=按时间 3=按热度")
     sp.add_argument("--hot", type=int, default=3, help="返回几条置顶/热门评论")
+    add_all(sp, pages=50, items=500)
     sp.add_argument("--save", help="导出当前页评论，支持 .csv/.jsonl")
-    sp.add_argument("--format", choices=("csv", "jsonl"), default=None, help="导出格式，默认按扩展名")
+    sp.add_argument("--format", dest="save_format", choices=("csv", "jsonl"), default=None, help="导出格式，默认按扩展名")
 
 
     sp = add("replies", "楼中楼回复（v2/reply/reply）", cmd_replies)
@@ -3586,6 +4273,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--type", type=int, default=1, help="评论区类型：1=视频 12=专栏 17=动态 …")
     sp.add_argument("--pn", type=int, default=1)
     sp.add_argument("--ps", type=int, default=20, help="接口单页最多 20 条")
+    add_all(sp, pages=50, items=500)
 
     sp = add("comment-count", "评论总数（v2/reply/count）", cmd_comment_count)
     sp.add_argument("id", nargs="?", help="视频的 bvid/avid；非视频评论区改用 --oid")
@@ -3598,6 +4286,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="video/media_bangumi/media_ft/live/live_room/live_user/article/topic/bili_user/photo")
     sp.add_argument("--page", type=int, default=1)
     sp.add_argument("--order", default=None, help="totalrank/click/pubdate/dm/stow 等，见文档")
+    add_all(sp, pages=50, items=500)
 
     sp = add("search-all", "综合搜索（wbi/search/all/v2）", cmd_search_all)
     sp.add_argument("keyword")
@@ -3639,6 +4328,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--ps", type=int, default=30)
     sp.add_argument("--order", default="pubdate", help="pubdate/click/stow")
     sp.add_argument("--keyword", default=None)
+    add_all(sp, pages=50, items=500)
 
 
     sp = add("user-audios", "用户投稿音频列表（music-service/web/song/upper）", cmd_user_audios)
@@ -3711,6 +4401,19 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--limit", type=int, default=20)
     sp.add_argument("--platform", default="web")
 
+    sp = add("live-watch", "轮询直播间并输出开播/下播/标题变化（适合定时任务）", cmd_live_watch)
+    sp.add_argument("room_ids", nargs="+", help="一个或多个直播间房间号")
+    sp.add_argument("--state", default=os.path.expanduser("~/.bilibili-skill/live_state.json"),
+                    help="状态快照文件，用于对比上次结果")
+
+    sp = add("live-record", "录制直播流（必须 --yes，默认 60 秒，仅限有权录制的内容）", cmd_live_record)
+    sp.add_argument("room_id", type=int)
+    sp.add_argument("--duration", "--seconds", dest="duration", type=int, default=60, help="录制秒数，1-300，默认 60")
+    sp.add_argument("--out", default="live-recordings", help="输出目录")
+    sp.add_argument("--platform", default="web", choices=("web", "h5"))
+    sp.add_argument("--qn", type=int, default=250)
+    sp.add_argument("--yes", action="store_true", help="确认录制并写文件")
+
     sp = add("bangumi", "番剧/影视详情（pgc/view/web/season）", cmd_bangumi)
     g = sp.add_mutually_exclusive_group(required=True)
     g.add_argument("--season-id", type=int, help="ssid")
@@ -3752,6 +4455,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("media_id", type=int)
     sp.add_argument("--pn", type=int, default=1)
     sp.add_argument("--ps", type=int, default=20, help="1-20")
+    add_all(sp, pages=50, items=500)
 
     sp = add("fav-info", "收藏夹元数据（v3/fav/folder/info）", cmd_fav_info)
     sp.add_argument("media_id", type=int)
@@ -3806,7 +4510,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--cid", type=int)
     sp.add_argument("--limit", type=int, default=0, help="只返回前 N 条（0=全部）")
     sp.add_argument("--save", help="导出文件路径，支持 .ass/.txt/.csv")
-    sp.add_argument("--format", choices=("ass", "txt", "csv"), default=None, help="导出格式，默认按扩展名")
+    sp.add_argument("--format", dest="save_format", choices=("ass", "txt", "csv"), default=None, help="导出格式，默认按扩展名")
 
     # ---- 创作中心：只读
     sp = add("creator-stat", "创作中心首页：累计数据 + 昨日增量", cmd_creator_stat)
@@ -3843,7 +4547,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--days", type=int, default=30)
     sp.add_argument("--type", type=int, default=0, choices=range(0, 9), help="只看某个指标 1-8，0=全部")
     sp.add_argument("--limit", type=int, default=10, help="Top 单稿条数")
-    sp.add_argument("--out", help="写入 Markdown 文件；不填直接输出 markdown 字段")
+    sp.add_argument("--out", help="写入 Markdown/HTML 文件；不填直接输出 markdown 字段")
+    sp.add_argument("--html", action="store_true", help="输出离线 HTML 看板（--out 以 .html 结尾也自动启用）")
+    sp.add_argument("--compare", action="store_true", help="对比上一个同样长度的周期")
 
     sp = add("creator-rating", "电磁力等级/分数/信用分", cmd_creator_rating)
     sp = add("creator-rating-history", "电磁力近 8 周历史", cmd_creator_rating_history)
@@ -3969,10 +4675,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("doctor", "自检登录态/WBI/依赖/ffmpeg/服务器时间", cmd_doctor)
     sp.add_argument("--skip-net", action="store_true", help="跳过网络检查")
+    sp.add_argument("--json", action="store_true", help="输出机器可读 JSON（默认就是 JSON，保留兼容）")
+
+    sp = add("cache", "本地缓存维护：stats / clear", cmd_cache)
+    sp.add_argument("--action", choices=("stats", "clear"), default="stats")
+    sp.add_argument("--yes", action="store_true", help="clear 时必须加，才会真删")
 
     sp = add("login-import", "导入登录态（PiliPlus/浏览器 JSON、cookies.txt、k=v 串）", cmd_login_import)
     sp.add_argument("path", help="账号导出文件路径")
     sp.add_argument("--mid", help="文件里有多个账号时，按 mid 选一个")
+    sp.add_argument("--as", dest="profile", help="同时保存为账号档案（字母/数字/._-）")
 
     sp = add("login-qr", "扫码登录（生成二维码 / 轮询结果）", cmd_login_qr)
     sp.add_argument("--poll", help="轮询指定 qrcode_key 的扫码结果")
@@ -3982,6 +4694,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("login-status", "查看当前登录态（nav）", cmd_login_status)
     sp = add("login-clear", "删除本地保存的登录态文件", cmd_login_clear)
+
+    sp = add("login-list", "列出本地账号档案（不打印 Cookie 值）", cmd_login_list)
+    sp = add("login-use", "切换到某个账号档案；不加 --yes 只预览", cmd_login_use)
+    sp.add_argument("name", help="login-list 里的 name")
+    sp.add_argument("--yes", action="store_true", help="确认覆盖默认登录态")
+    sp = add("login-remove", "删除账号档案；必须 --yes", cmd_login_remove)
+    sp.add_argument("name")
+    sp.add_argument("--yes", action="store_true")
 
     sp = add("api-list", "列出 API 文档里的接口目录（477 条）", cmd_api_list)
     sp.add_argument("--group", help="按分组过滤，如 用户 / 直播 / 视频")
@@ -4005,6 +4725,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--param", action="append", help="查询参数 k=v，可重复")
     sp.add_argument("--wbi", action="store_true")
 
+    sp = add("completion", "输出 shell 补全脚本（bash/zsh/fish）", cmd_completion)
+    sp.add_argument("--shell", choices=("bash", "zsh", "fish"), default="bash")
+
     return p
 
 
@@ -4014,7 +4737,8 @@ def main(argv=None) -> int:
         raise SystemExit("danmaku 需要 bvid/avid 或 --cid")
     client = BiliClient(cookie=args.cookie, ua=args.ua, referer=args.referer,
                         timeout=args.timeout, delay=args.delay,
-                        cookie_file=args.cookie_file, verbose=args.verbose)
+                        cookie_file=args.cookie_file, verbose=args.verbose,
+                        no_cache=args.no_cache)
     try:
         out = args.fn(client, args)
     except BiliError as e:
@@ -4025,7 +4749,7 @@ def main(argv=None) -> int:
     except requests.RequestException as e:
         print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False, indent=2))
         return 3
-    print(json.dumps(out, ensure_ascii=False, indent=2 if args.pretty else None))
+    print(render_output(out, getattr(args, "format", "json"), args.pretty))
     return 0
 
 

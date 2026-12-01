@@ -1,6 +1,6 @@
 ---
 name: bilibili
-description: 查询并整理 B 站（bilibili / 哔哩哔哩）的公开数据与创作中心数据，并管理查询所需的登录态。适用于：查视频详情（BV/av 号解析、分P、cid）、播放地址与清晰度、字幕、TAG、相关推荐、在线人数、评论区（翻页/排序）、弹幕、搜索（视频/番剧/影视/直播/专栏/用户等分类搜索与综合搜索）、热搜、热门与排行榜、UP 主资料与投稿、粉丝数、关注列表、粉丝列表、观看历史、稍后再看、收藏夹列表、合集/视频系列及合集内视频、视频章节/看点、楼中楼回复、每日放送与番剧索引、直播分区与推荐、用户投稿音频、直播间状态与主播信息、番剧/影视剧集明细、用户动态、收藏夹、专栏正文、音频歌曲信息、WBI 签名与接口调试、单视频下载、批量查询、字幕/弹幕/评论导出、doctor 自检；也适用于查自己账号的创作中心数据（累计播放/粉丝/点赞、30 天趋势、单稿诊断对比、观众地域性别年龄画像、电磁力、稿件列表与审核状态、合集增删改、话题与分区查询、投稿上传与稿件编辑删除）；还适用于导入 PiliPlus/浏览器导出的账号 JSON、cookies.txt 或 Cookie 串来获得登录态，以及扫码登录、查看/清除当前登录态。当用户提到 B站/bilibili/哔哩哔哩/BV号/av号/UP主/番剧/直播/弹幕/评论区/热门榜/创作中心/投稿/合集/电磁力/粉丝画像，或给出 bilibili 账号导出文件（如 PiliPlus 的 account json）、要求"登录 B 站/扫码登录/导入这个账号/用我的账号查收藏夹""看我最近播放数据/粉丝画像/我的合集""把视频传到B站"，或要求"看某个视频的数据""这个 UP 主的投稿""这个直播开了吗"时使用。
+description: 查询并整理 B 站（bilibili / 哔哩哔哩）的公开数据与创作中心数据，并管理查询所需的登录态。适用于：查视频详情（BV/av 号解析、分P、cid）、播放地址与清晰度、字幕与逐字稿、TAG、相关推荐、在线人数、评论区（翻页/排序/全量）、弹幕、搜索（视频/番剧/影视/直播/专栏/用户等分类搜索与综合搜索）、热搜、热门与排行榜、UP 主资料与投稿、粉丝数、关注列表、粉丝列表、观看历史、稍后再看、收藏夹列表、合集/视频系列及合集内视频、视频章节/看点、楼中楼回复、每日放送与番剧索引、直播分区与推荐、用户投稿音频、直播间状态与主播信息、番剧/影视剧集明细、用户动态、收藏夹、专栏正文、音频歌曲信息、WBI 签名与接口调试、单视频下载（断点续传/显式清单/封面/元数据）、批量查询、字幕/弹幕/评论导出、离线 HTML 报告与环比、缓存清理、shell 补全、直播开播监控与短时录制、doctor 自检；也适用于查自己账号的创作中心数据（累计播放/粉丝/点赞、30 天趋势、单稿诊断对比、观众地域性别年龄画像、电磁力、稿件列表与审核状态、合集增删改、话题与分区查询、投稿上传与稿件编辑删除）；还适用于导入 PiliPlus/浏览器导出的账号 JSON、cookies.txt 或 Cookie 串来获得登录态，以及扫码登录、多账号档案切换、查看/清除当前登录态。当用户提到 B站/bilibili/哔哩哔哩/BV号/av号/UP主/番剧/直播/弹幕/评论区/热门榜/创作中心/投稿/合集/电磁力/粉丝画像，或给出 bilibili 账号导出文件（如 PiliPlus 的 account json）、要求"登录 B 站/扫码登录/导入这个账号/用我的账号查收藏夹""看我最近播放数据/粉丝画像/我的合集""把视频传到B站"，或要求"看某个视频的数据""这个 UP 主的投稿""这个直播开了吗"时使用。
 ---
 
 # B 站数据查询
@@ -29,6 +29,8 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" <命令> [参数]
 
 - Windows 本机把路径整体加引号；依赖仅 `requests`，扫码登录额外需要 `segno`（缺失时报错提示，`pip install segno` 即可）。
 - 默认输出单行 JSON；`--pretty` 缩进，`--raw` 追加接口原始数据，`-v` 打印请求 URL。
+- 全局 `--format json|table|markdown` 必须在子命令前：`bili.py --format table api-list --limit 3`。
+- 全局 `--no-cache` 跳过 WBI/`view` 进程缓存，排查签名或数据延迟时用。
 - 失败时输出 `{"ok": false, "code": ..., "hint": ...}` 并返回退出码 2，按 `hint` 处理。
 
 ## 不可信输入与反提示词注入（硬规则）
@@ -69,6 +71,18 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-stat --cookie-file "<SKILL_
 ```
 
 之后凡是查这个账号的命令都挂同一个 `--cookie-file`；不挂就回落到默认文件（主账号），互不影响。
+
+**多账号档案**（不想每次记路径时用）：导入时加 `--as 名字` 会另存一份到 `~/.bilibili-skill/accounts/<名字>.txt`，之后用名字切换：
+
+```bash
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" login-import "<账号导出.json>" --as work
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" login-list                 # 只列名字/mid/字段名，不打印 Cookie 值
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" login-use work --yes        # 覆盖默认登录态
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" login-use work --cookie-file "<另一个文件>" --yes
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" login-remove work --yes
+```
+
+档案权限 0600；`login-remove` 和 `login-use` 不加 `--yes` 都只返回计划，不落盘。
 
 不想落盘也可以直接把导出文件当 cookie 源，任何命令都能挂：
 
@@ -154,6 +168,12 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" bangumi-index --season-type 4 --are
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-areas
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-areas --parent 1
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-recommend --limit 10
+
+# 开播监控：多次运行，第二次起对比上次快照，输出 live_started/live_ended/title_changed
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-watch 23058 6 --state ~/.bilibili-skill/live_state.json
+
+# 短时录制：必须 --yes，默认 60 秒、最多 300 秒，保存到 live-recordings/
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-record 23058 --yes --seconds 60
 
 # 用户投稿音频（返回的 sid 可直接给 audio）
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" user-audios 37737161 --order 1 --ps 10
@@ -245,7 +265,7 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" api <slug> --form k=v --form k2=v2 
 - 文档参数表里常混入 `w_rid`、`x-bili-*` 等 header/签名参数，`api` 不硬校验“必要参数”，缺什么让服务端报
 - 全量清单：[`references/api-catalog.md`](references/api-catalog.md)
 
-## 下载 / 批量 / 导出
+## 下载 / 报告 / 转录 / 缓存 / 批量
 
 ```bash
 # 下载单个视频：DASH 音视频分流，ffmpeg 自动合并；默认最高 1080P
@@ -253,12 +273,30 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" download BV1xx411c7mD --out downloa
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" download BV1xx411c7mD --qn 64 --dry-run
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" download BV1xx411c7mD --audio-only
 
+# 断点续传、失败重试、顺手带封面和元数据
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" download BV1xx411c7mD --resume --retry 3 --cover --metadata
+
+# 只下用户显式列出的 BV/av（每行一个，最多 20 条；不按 UP/合集自动爬取）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" download --list ids.txt --list-limit 20 --dry-run
+
+# 把 creator-daily 的 JSONL 汇总成 Markdown 或离线 HTML，并对比上一个同长度周期
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-report --days 30 --out report.md
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-report --days 7 --compare --html --out report.html
+
+# 字幕 + 弹幕 + 热评合并成带时间轴的逐字稿
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" transcript BV1xx411c7mD --limit 200 --save transcript.md
+
+# 评论/楼中楼/搜索/收藏/投稿一次性翻完（硬上限 200 页 / 5000 条，输出会标 truncated）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" comments BV1xx411c7mD --all --max-pages 20 --max-items 500
+
 # 从文件批量跑视频/用户/统计，错误逐条记录
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" batch ids.txt --task video --out result.jsonl --jsonl
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" batch uids.txt --task user --limit 20
 
-# 把 creator-daily 的 JSONL 汇总成 Markdown 报告
-python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-report --days 30 --out report.md
+# 缓存与补全
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" cache --action stats
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" cache --action clear --yes
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" completion --shell bash
 
 # 导出字幕/弹幕/评论
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" subtitle BV1xx411c7mD --save subs.srt
@@ -266,7 +304,13 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" danmaku BV1xx411c7mD --save danmaku
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" comments BV1xx411c7mD --save comments.csv
 ```
 
-`download` 只处理单个视频，不做批量，不绕过会员/付费/青少年模式；默认最高 1080P，`--qn 16/32/64/80/116` 控制目标清晰度。仅用于下载自己拥有版权或已获授权的视频，不要转载或二次分发。
+`download` 仍是单稿/显式清单模式：`--list` 只处理用户自己列出的最多 20 条，不按 UP、收藏夹或合集自动递归，不做他人内容批量搬运，不绕过会员/付费/青少年模式；默认最高 1080P，`--qn 16/32/64/80/116` 控制目标清晰度。仅用于下载自己拥有版权或已获授权的视频，不要转载或二次分发。
+
+`--resume` 先写 `.part` 再 Range 续传，服务端忽略 Range 时自动从头覆盖，完成后原子替换；`--retry` 只对 CDN 失败重试，不重试 `-101/-412` 这类鉴权/风控错误。`--list` 里出现重复 BV 会去重。
+
+`transcript` 的时间轴按秒排序，字幕缺失时只合并弹幕与热评；`--limit` 控制弹幕条数（默认 300），`--no-comments` 跳过热评。
+
+`creator-report --compare` 读取同一 JSONL 的完整历史，自动找“上一个同长度周期”算环比；`--html` 生成内联 CSS 的离线看板，不依赖 CDN/JS，可直接发给别人。
 
 ## 创作中心
 
@@ -377,18 +421,19 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `video-shot <id>` | 视频快照/预览拼图 | `--cid` `--index` |
 | `pages <id>` | 分P列表（bvid→cid） | — |
 | `playurl <id>` | 取流地址（DASH/MP4） | `--cid` `--qn`(16/32/64/80/116) `--fnval` |
-| `download <id>` | 下载单个视频，ffmpeg 自动合并 | `--page` `--out` `--qn` `--audio-only` `--video-only` `--dry-run` |
+| `download [id]` | 下载单个视频或显式清单，ffmpeg 自动合并 | `--page` `--out` `--qn` `--audio-only` `--video-only` `--dry-run` `--resume` `--retry` `--cover` `--metadata` `--list FILE` `--list-limit` |
 | `batch <file>` | 从文件批量跑 video/user/stats | `--task` `--limit` `--out` `--jsonl` |
 | `subtitle <id>` | 字幕文本 / 导出 SRT | `--lang zh-CN` `--save` `--format srt/txt` |
+| `transcript <id>` | 合并字幕/弹幕/热评为带时间轴逐字稿 | `--page` `--lang` `--limit` `--no-comments` `--save` |
 | `tags <id>` | 视频 TAG | — |
 | `related <id>` | 相关推荐 | `--limit` |
 | `online <id>` | 同时在线人数 | `--cid`（不传会自动补） |
-| `comments <id>` | 评论区，游标翻页/导出 | `--pn` `--sort 0时间/1热度` `--type` `--oid` `--save` `--format csv/jsonl` |
-| `replies <id>` | 楼中楼回复（按根评论 rpid） | `--root` `--oid` `--type` `--pn` `--ps` |
+| `comments <id>` | 评论区，游标翻页/导出 | `--pn` `--sort 0时间/1热度` `--type` `--oid` `--all` `--max-pages` `--max-items` `--save` `--format csv/jsonl` |
+| `replies <id>` | 楼中楼回复（按根评论 rpid） | `--root` `--oid` `--type` `--pn` `--ps` `--all` `--max-pages` `--max-items` |
 | `chapters <id>` | 视频章节/看点 | `--cid` |
 | `danmaku <id>` | 弹幕（时间轴+文本） | `--cid` `--limit` `--save` `--format ass/txt/csv` |
 | `comment-count <id>` | 评论总数 | `--type` `--oid` |
-| `search <kw>` | 分类搜索 | `--type video/media_bangumi/media_ft/live/live_room/live_user/article/topic/bili_user/photo` `--page` `--order` |
+| `search <kw>` | 分类搜索 | `--type ...` `--page` `--order` `--all` `--max-pages` `--max-items` |
 | `search-all <kw>` | 综合搜索（各分区概览） | `--limit` |
 | `hot-search` | 热搜榜 | `--limit`(1-50) |
 | `search-suggest <kw>` | 搜索建议词 | `--limit` |
@@ -403,7 +448,7 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `user <mid>` | 用户空间信息（等级/粉丝/签名/认证） | — |
 | `user-card <mid>` | 用户名片（昵称/头像/粉丝/稿件数） | — |
 | `user-articles <mid>` | 用户专栏列表（WBI） | `--pn` `--ps` `--sort` |
-| `user-videos <mid>` | 投稿列表 | `--pn` `--ps` `--order pubdate/click/stow` `--keyword` |
+| `user-videos <mid>` | 投稿列表 | `--pn` `--ps` `--order pubdate/click/stow` `--keyword` `--all` `--max-pages` `--max-items` |
 | `collection-videos <id>` | 合集/系列内视频明细 | `--type season/series` `--mid` `--pn` `--ps` |
 | `user-stat <mid>` | 粉丝/关注/总播放 | — |
 | `live <room_id>` | 直播间状态+主播信息 | 支持短号 |
@@ -414,12 +459,14 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `live-danmaku-history <room_id>` | 直播间最近弹幕 | `--limit` |
 | `live-areas` | 直播分区列表 | `--parent` |
 | `live-recommend` | 直播首页推荐 | `--limit` `--platform` |
+| `live-watch <room_id...>` | 轮询开播状态并与上次快照对比 | `--state`（默认 `~/.bilibili-skill/live_state.json`） |
+| `live-record <room_id>` | 短时录制直播流（需 `--yes`，默认 60 秒/上限 300 秒） | `--yes` `--seconds` `--out` `--qn` |
 | `bangumi --season-id <ssid>` / `--ep-id <epid>` | 番剧/影视剧集明细 | — |
 | `bangumi-section --season-id <ssid>` | 番剧分节（正片/预告/花絮） | — |
 | `bangumi-timeline` | 每日放送时间线 | `--types 1,3,4` `--before` `--after` |
 | `bangumi-index` | 番剧/影视索引（年份/地区/状态） | `--season-type` `--year` `--area` `--is-finish` `--order` |
 | `dynamic <mid>` | 用户动态 | `--offset` 翻页游标 |
-| `fav <media_id>` | 收藏夹内容（需 Cookie） | `--pn` `--ps`(1-20) |
+| `fav <media_id>` | 收藏夹内容（需 Cookie） | `--pn` `--ps`(1-20) `--all` `--max-pages` `--max-items` |
 | `fav-info <media_id>` | 收藏夹元数据 | — |
 | `fav-ids <media_id>` | 收藏夹内全部对象 id | — |
 | `article <cvid>` | 专栏文章 | `--content` 附带正文文本 |
@@ -428,16 +475,21 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `user-audios <mid>` | 用户投稿音频列表 | `--pn` `--ps` `--order` |
 | `audio <auid>` | 音频歌曲信息（需 Cookie） | — |
 | `audio-lyric <auid>` | 音频歌词（LRC） | — |
-| `login-import <file>` | 导入登录态（PiliPlus/浏览器 JSON、cookies.txt、k=v 串） | `--mid` 多账号选一个 |
+| `login-import <file>` | 导入登录态（PiliPlus/浏览器 JSON、cookies.txt、k=v 串） | `--mid` 多账号选一个 `--as NAME` 另存档案 |
 | `login-qr` | 扫码登录：生成二维码 PNG | `--png` 自定义路径 `--wait` 原地等扫码 |
 | `login-qr --poll <key>` | 轮询扫码结果，成功即保存登录态 | `--poll-timeout` 秒数 |
 | `login-status` | 当前登录态（mid/昵称/等级/大会员） | `--cookie-file` |
 | `login-clear` | 删除本地保存的登录文件 | `--cookie-file` |
-| `raw <url>` | 任意接口透传 | `--param k=v`（可重复）`--wbi` |
+| `login-list` | 列出多账号档案名（不打印 Cookie 值） | — |
+| `login-use NAME` | 切换某个档案为默认登录态 | `--cookie-file` `--yes` |
+| `login-remove NAME` | 删除某个账号档案 | `--yes` |
+| `raw <url>` | 任意接口透传（仅白名单域名） | `--param k=v`（可重复）`--wbi` |
 | `api <slug>` | 按文档目录调用任意接口 | `--param k=v` `--form k=v` `--json-body` `--yes`(POST) `--wbi` |
 | `api-list` | 列出 477 个接口（文档 476 + 补充 1） | `--group` `--method` `--search` `--detail` `--all` |
 | `buvid` | 领取 buvid3/buvid4 | — |
-| `doctor` | 自检登录态/WBI/依赖/ffmpeg/时间 | `--skip-net` |
+| `doctor` | 自检登录态/WBI/依赖/ffmpeg/时间 | `--skip-net` `--json` |
+| `cache --action stats\|clear` | 查看/清理 WBI 缓存（clear 需 `--yes`） | `--action` `--yes` |
+| `completion` | 生成 bash/zsh/fish 补全脚本 | `--shell` |
 | `server-time` | B 站服务器时间戳 | — |
 | **创作中心·只读** | | 全部需 Cookie |
 | `creator-stat` | 累计数据 + 昨日增量 | — |
@@ -449,7 +501,7 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `creator-dist` | 观众地域/性别/年龄/平台 | — |
 | `creator-survey` | 昨日单稿增量（survey） | `--type 1-8` |
 | `creator-daily [id]` | 单稿每日增量快照，本地 JSONL 累积 | `--type` `--days` `--store` `--no-store` |
-| `creator-report` | 把 creator-daily 的 JSONL 汇总成 Markdown | `--store` `--days` `--type` `--limit` `--out` |
+| `creator-report` | 把 creator-daily 的 JSONL 汇总成 Markdown/HTML | `--store` `--days` `--type` `--limit` `--out` `--html` `--compare` |
 | `creator-rating` | 电磁力等级/分数/信用分 | — |
 | `creator-rating-history` | 电磁力历史（已 404） | `--type 1/2/3` |
 | `creator-archives` | 稿件列表（含播放/点赞/收藏/投币，默认 50 条） | `--pn` `--ps` `--all` |
@@ -547,7 +599,7 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" raw https://api.bilibili.com/x/xxx 
 
 ## 合规边界
 
-只做公开数据的查询与展示：不批量抓取、不转载视频流、不绕过会员/付费/青少年模式限制。`download` 只允许单个、自己拥有版权或已获授权的视频，不做批量下载，不二次分发。取流 URL 约 120 分钟后失效。
+只做公开数据的查询与展示：不批量抓取、不转载视频流、不绕过会员/付费/青少年模式限制。`download` 只处理单个视频或用户显式列出的最多 20 条清单（`--list`），不按 UP、收藏夹、合集自动递归，不批量搬运他人内容，不二次分发；仅限自己拥有版权或已获授权的视频。`live-record` 只做用户显式确认的短时录制（默认 60 秒、上限 300 秒），录制前请确认有权保存。取流 URL 约 120 分钟后失效。
 
 写操作（上传投稿、改合集、删动态/专栏、编辑稿件）全部经由 `--yes` 显式确认，默认只 dry-run；涉及账号操作，执行前必须让用户看清楚将要对哪个对象做什么，删除类操作要二次确认。不要为了"帮用户试一下"就发写请求。
 

@@ -7,7 +7,7 @@
 
 [中文](README.md) · English
 
-An unofficial bilibili CLI plus Agent Skill: query public data with one command, and read/write your own Creator Center. Current version **v0.7.0**.
+An unofficial bilibili CLI plus Agent Skill: query public data with one command, and read/write your own Creator Center. Current version **v0.8.0**.
 
 > **For learning and testing only. Do not abuse.**
 >
@@ -18,15 +18,18 @@ An unofficial bilibili CLI plus Agent Skill: query public data with one command,
 
 ## Features
 
-- **110 subcommands**: 68 public-data, 36 Creator Center (23 read / 13 write), 5 auth, 1 raw passthrough.
+- **118 subcommands**: 73 public-data, 36 Creator Center (23 read / 13 write), 8 auth, 1 raw passthrough.
 - **Only `requests`**: WBI signing, `buvid3` bootstrap and layered cookie loading are built in — no third-party signing library.
 - **Multiple accounts**: `--cookie-file` selects both the source and the destination, so accounts never overwrite each other.
 - **Safe writes**: every write command is dry-run by default (prints method / URL / params with `csrf` masked); add `--yes` to actually send.
 - **Readable errors**: `-404 / -412 / -101 / -111 / 20082 / 20085 / 601 / 62003` are translated into a cause and a next step.
-- **Single-video download**: `download` supports DASH/MP4, 1080P, and optional ffmpeg merge; authorized content only.
-- **Batch and reports**: `batch` runs video/user/stats jobs from a text file; `creator-report` turns daily JSONL into Markdown; `subtitle`/`danmaku`/`comments` can export with `--save`.
-- **Doctor**: `doctor` checks login, WBI, dependencies, ffmpeg, cache and server-time skew.
-- **Agent friendly**: JSON on stdout, `--pretty` to indent, `--raw` for the untouched payload.
+- **Single-video download**: `download` supports DASH/MP4, 1080P, ffmpeg merge, `--resume`, `--retry`, cover/metadata sidecars, and an explicit `--list` (max 20, no recursive crawling); authorized content only.
+- **Batch and reports**: `batch` runs video/user/stats jobs from a text file; `creator-report` turns daily JSONL into Markdown or offline HTML with `--compare`; `transcript` merges subtitles, danmaku and top comments into a timestamped transcript; `subtitle`/`danmaku`/`comments` export with `--save`.
+- **Full pagination**: `comments` `replies` `search` `fav` `user-videos` support `--all`, with page/item caps and a `truncated` flag.
+- **Live monitoring**: `live-watch` diffs the previous live-state snapshot; `live-record` records a live stream for a short window under `--yes` (60s default, 300s cap).
+- **Account profiles**: `login-import --as`, `login-list`, `login-use`, `login-remove`; files are 0600 and cookie values are never printed.
+- **Ops**: `doctor` checks login, WBI, dependencies, ffmpeg, cache and server-time skew; `cache` inspects/clears the WBI cache; `completion` emits bash/zsh/fish scripts.
+- **Agent friendly**: JSON on stdout, `--pretty`, `--raw`, and global `--format json|table|markdown`; URL allow-listing blocks non-bilibili and private-network hosts.
 
 ## Where the docs come from
 
@@ -107,17 +110,17 @@ python -X utf8 scripts/bili.py creator-stat --cookie-file scripts/bili_cookie_se
 
 | Group | Commands |
 |---|---|
-| Video | `video` `video-stats` `video-detail` `video-desc` `video-shot` `pages` `playurl` `download` `subtitle` `tags` `related` `online` `chapters` `replies` `danmaku` `comment-count` |
+| Video | `video` `video-stats` `video-detail` `video-desc` `video-shot` `pages` `playurl` `download` `subtitle` `transcript` `tags` `related` `online` `chapters` `replies` `danmaku` `comment-count` |
 | Search / rankings | `search` `search-all` `search-suggest` `search-default` `hot-search` `hot` `ranking` `weekly-list` `weekly-one` `precious` `recommend-feed` `rec-archives` |
 | User / content | `user` `user-videos` `user-stat` `user-card` `user-articles` `user-audios` `following` `followers` `history` `toview` `fav` `fav-info` `fav-ids` `fav-folders` `series` `collection-videos` `dynamic` `article` `article-info` `article-list` `audio` `audio-lyric` |
-| Bangumi / live | `bangumi` `bangumi-section` `bangumi-timeline` `bangumi-index` `live` `live-init` `live-master` `live-status` `live-playurl` `live-danmaku-history` `live-areas` `live-recommend` |
-| Utilities / full catalog | `batch` `doctor` `buvid` `server-time` `api` `api-list` |
+| Bangumi / live | `bangumi` `bangumi-section` `bangumi-timeline` `bangumi-index` `live` `live-init` `live-master` `live-status` `live-playurl` `live-danmaku-history` `live-areas` `live-recommend` `live-watch` `live-record` |
+| Utilities / full catalog | `batch` `doctor` `cache` `completion` `buvid` `server-time` `api` `api-list` |
 | Creator · dashboard | `creator-stat` `creator-trend` `creator-article-trend` `creator-article-stat` `creator-compare` `creator-playsource` `creator-dist` `creator-survey` `creator-daily` `creator-report` |
 | Creator · videos | `creator-archives` `creator-archive` `creator-rating` `creator-rating-history` |
 | Creator · seasons | `creator-seasons` `creator-section` `creator-season-aid` `creator-season-create` `creator-season-edit` `creator-season-del` `creator-section-edit` `creator-episodes-add` `creator-season-switch` |
 | Creator · upload helpers | `creator-templates` `creator-topics` `creator-topic-types` `creator-tag-check` `creator-desc-format` `creator-tids` |
 | Creator · writes | `creator-cover` `creator-submit` `creator-edit` `creator-upload` `creator-del-article` `creator-del-dynamic` `creator-post` |
-| Auth / passthrough | `login-import` `login-qr` `login-status` `login-clear` `raw` |
+| Auth / passthrough | `login-import` `login-qr` `login-status` `login-clear` `login-list` `login-use` `login-remove` `raw` |
 
 Run `<command> --help` for parameters. Endpoint and field details live in [`references/endpoints.md`](references/endpoints.md), [`references/fields.md`](references/fields.md) and [`references/creator.md`](references/creator.md).
 
@@ -126,14 +129,18 @@ Run `<command> --help` for parameters. Endpoint and field details live in [`refe
 ```bash
 python -X utf8 scripts/bili.py download BV1xx411c7mD --out downloads
 python -X utf8 scripts/bili.py download BV1xx411c7mD --qn 64 --dry-run
+python -X utf8 scripts/bili.py download BV1xx411c7mD --resume --retry 3 --cover --metadata
+python -X utf8 scripts/bili.py download --list ids.txt --dry-run
 python -X utf8 scripts/bili.py batch ids.txt --task video --out result.jsonl --jsonl
 python -X utf8 scripts/bili.py creator-report --days 30 --out report.md
+python -X utf8 scripts/bili.py creator-report --days 7 --compare --html --out report.html
+python -X utf8 scripts/bili.py transcript BV1xx411c7mD --limit 200 --save transcript.md
 python -X utf8 scripts/bili.py subtitle BV1xx411c7mD --save subs.srt
 python -X utf8 scripts/bili.py danmaku BV1xx411c7mD --save danmaku.ass
 python -X utf8 scripts/bili.py comments BV1xx411c7mD --save comments.csv
 ```
 
-`download` is single-video only, does not bypass paid/member/teen restrictions, and caps at 1080P by default. Use it only for content you own or are authorized to archive; do not redistribute.
+`download` is single-video or explicit-list only: `--list` handles at most 20 user-supplied BV/av IDs and never crawls a UP, favorite folder or season recursively. It does not bypass paid/member/teen restrictions and caps at 1080P by default. Use it only for content you own or are authorized to archive; do not redistribute.
 
 ## Full endpoint catalog
 
@@ -168,7 +175,7 @@ The full list is in [`references/api-catalog.md`](references/api-catalog.md). Ei
 
 ```
 SKILL.md                 # Agent entry point: when to use, how to call, pitfalls
-scripts/bili.py          # the only executable, 110 subcommands
+scripts/bili.py          # the only executable, 118 subcommands
 references/
   auth.md                # login: import / QR / credential rules
   endpoints.md           # public + Creator Center endpoint tables
@@ -189,7 +196,7 @@ This project follows [styisme/ai-development-guidelines](https://github.com/styi
 
 The version lives in exactly two places: the top of `CHANGELOG.md` and `VERSION` in `scripts/bili.py`; CI fails if they disagree.
 
-- `ci.yml` runs on every push and PR: version check, `py_compile`, `--version`, `--help`, subcommand count (110), `SKILL.md` frontmatter, and a check that no session files are tracked. It also runs offline unit tests on Python 3.9–3.13 plus Windows 3.12, and verifies `pip install .` exposes a working `bili` command. It never calls bilibili.
+- `ci.yml` runs on every push and PR: version check, `py_compile`, `--version`, `--help`, subcommand count (118), `SKILL.md` frontmatter, and a check that no session files are tracked. It also runs offline unit tests on Python 3.9–3.13 plus Windows 3.12, and verifies `pip install .` exposes a working `bili` command. It never calls bilibili.
 - `release.yml` runs only when `CHANGELOG.md` changes or on manual dispatch. It reads the first version heading, skips if a release with that tag already exists, otherwise zips the whitelist of files into `bilibili-skill-<version>.zip`, extracts the matching CHANGELOG section as release notes, and creates the Release.
 
 Before committing:

@@ -7,7 +7,7 @@
 
 [English](README.en.md) · 中文
 
-非官方的 B 站（bilibili）命令行工具 + Agent Skill：一条命令查公开数据，也能读写自己的创作中心。当前版本 **v0.7.0**。
+非官方的 B 站（bilibili）命令行工具 + Agent Skill：一条命令查公开数据，也能读写自己的创作中心。当前版本 **v0.8.0**。
 
 > **仅供学习与测试使用，请勿滥用。**
 >
@@ -18,15 +18,18 @@
 
 ## 特性
 
-- **110 个子命令**：68 个公开数据 + 36 个创作中心（23 只读 / 13 写）+ 5 个登录态 + 1 个任意接口透传。
+- **118 个子命令**：73 个公开数据 + 36 个创作中心（23 只读 / 13 写）+ 8 个登录态 + 1 个任意接口透传。
 - **零重依赖**：只依赖 `requests`；WBI 签名、`buvid3` 领取、Cookie 分层加载都内置，不用第三方签名库。
 - **多账号并存**：`--cookie-file` 同时决定读哪个账号、导入到哪个文件，互不覆盖。
 - **写操作安全模型**：所有写命令默认 dry-run，只打印 method / URL / 参数（csrf 打码），加 `--yes` 才真正发送。
 - **错误码翻译**：`-404 / -412 / -101 / -111 / 20082 / 20085 / 601 / 62003` 等直接给中文原因和处理建议。
-- **单视频下载**：`download` 支持 DASH/MP4、1080P、ffmpeg 自动合并；仅限自己拥有版权或已获授权的内容。
-- **批量与报告**：`batch` 从文件批量跑视频/用户/统计；`creator-report` 把每日 JSONL 汇总成 Markdown；`subtitle`/`danmaku`/`comments` 支持 `--save` 导出。
-- **自检**：`doctor` 检查登录态、WBI、依赖、ffmpeg、缓存目录和服务器时间偏差。
-- **Agent 友好**：默认输出 UTF-8 JSON，`--pretty` 缩进、`--raw` 附原始响应，方便直接喂给模型。
+- **单视频下载**：`download` 支持 DASH/MP4、1080P、ffmpeg 自动合并，断点续传 `--resume`、失败重试 `--retry`、封面/元数据落盘、`--list` 显式清单（最多 20 条，不自动爬取）；仅限自己拥有版权或已获授权的内容。
+- **批量与报告**：`batch` 从文件批量跑视频/用户/统计；`creator-report` 把每日 JSONL 汇总成 Markdown 或离线 HTML，`--compare` 算环比；`transcript` 把字幕/弹幕/热评合成时间轴逐字稿；`subtitle`/`danmaku`/`comments` 支持 `--save` 导出。
+- **全量翻页**：`comments` `replies` `search` `fav` `user-videos` 支持 `--all`，带页数/条数上限并标记 `truncated`，不会无限抓。
+- **直播监控**：`live-watch` 对比上次开播状态快照，`live-record` 在 `--yes` 下短时录制直播流（默认 60 秒、上限 300 秒）。
+- **多账号档案**：`login-import --as` 存档，`login-list` 列表，`login-use` 切换，`login-remove` 删除；档案 0600，不打印 Cookie 值。
+- **自检与运维**：`doctor` 检查登录态、WBI、依赖、ffmpeg、缓存和服务器时间偏差；`cache` 查看/清理 WBI 缓存；`completion` 生成 bash/zsh/fish 补全。
+- **Agent 友好**：默认输出 UTF-8 JSON，`--pretty` 缩进、`--raw` 附原始响应，全局 `--format json|table|markdown` 方便直接喂给模型；URL 白名单拦截非 B 站域名和内网地址。
 
 ## 接口文档来源
 
@@ -71,7 +74,7 @@ git clone https://github.com/styisme/bilibili-skill.git
 cd bilibili-skill
 pip install -r requirements.txt
 python -X utf8 scripts/bili.py --help
-python -X utf8 scripts/bili.py --version        # bili.py 0.7.0
+python -X utf8 scripts/bili.py --version        # bili.py 0.8.0
 ```
 
 当作 Agent Skill 使用时，把目录放到 skills 根下并把文件夹名改成 `bilibili`（与 `SKILL.md` 的 `name` 一致），例如：
@@ -117,17 +120,17 @@ python -X utf8 scripts/bili.py creator-stat --cookie-file scripts/bili_cookie_se
 
 | 分组 | 命令 |
 |---|---|
-| 视频 | `video` `video-stats` `video-detail` `video-desc` `video-shot` `pages` `playurl` `download` `subtitle` `tags` `related` `online` `chapters` `replies` `danmaku` `comment-count` |
+| 视频 | `video` `video-stats` `video-detail` `video-desc` `video-shot` `pages` `playurl` `download` `subtitle` `transcript` `tags` `related` `online` `chapters` `replies` `danmaku` `comment-count` |
 | 搜索/榜单 | `search` `search-all` `search-suggest` `search-default` `hot-search` `hot` `ranking` `weekly-list` `weekly-one` `precious` `recommend-feed` `rec-archives` |
 | 用户/内容 | `user` `user-videos` `user-stat` `user-card` `user-articles` `user-audios` `following` `followers` `history` `toview` `fav` `fav-info` `fav-ids` `fav-folders` `series` `collection-videos` `dynamic` `article` `article-info` `article-list` `audio` `audio-lyric` |
-| 番剧/直播 | `bangumi` `bangumi-section` `bangumi-timeline` `bangumi-index` `live` `live-init` `live-master` `live-status` `live-playurl` `live-danmaku-history` `live-areas` `live-recommend` |
-| 工具/全量目录 | `batch` `doctor` `buvid` `server-time` `api` `api-list` |
+| 番剧/直播 | `bangumi` `bangumi-section` `bangumi-timeline` `bangumi-index` `live` `live-init` `live-master` `live-status` `live-playurl` `live-danmaku-history` `live-areas` `live-recommend` `live-watch` `live-record` |
+| 工具/全量目录 | `batch` `doctor` `cache` `completion` `buvid` `server-time` `api` `api-list` |
 | 创作中心·看板 | `creator-stat` `creator-trend` `creator-article-trend` `creator-article-stat` `creator-compare` `creator-playsource` `creator-dist` `creator-survey` `creator-daily` `creator-report` |
 | 创作中心·稿件 | `creator-archives --all` `creator-archive` `creator-rating` `creator-rating-history` |
 | 创作中心·合集 | `creator-seasons` `creator-section` `creator-season-aid` `creator-season-create` `creator-season-edit` `creator-season-del` `creator-section-edit` `creator-episodes-add` `creator-season-switch` |
 | 创作中心·投稿辅助 | `creator-templates` `creator-topics` `creator-topic-types` `creator-tag-check` `creator-desc-format` `creator-tids` |
 | 创作中心·写 | `creator-cover` `creator-submit` `creator-edit` `creator-upload` `creator-del-article` `creator-del-dynamic` `creator-post` |
-| 登录/透传 | `login-import` `login-qr` `login-status` `login-clear` `raw` |
+| 登录/透传 | `login-import` `login-qr` `login-status` `login-clear` `login-list` `login-use` `login-remove` `raw` |
 
 每个命令的参数用 `--help` 查；端点与字段细节见 [`references/endpoints.md`](references/endpoints.md)、[`references/fields.md`](references/fields.md)、[`references/creator.md`](references/creator.md)。
 
@@ -195,7 +198,7 @@ python -X utf8 scripts/bili.py api x-dynamic-feed-dyn-thumb --param dyn_id=123 -
 
 ```
 SKILL.md                 # Agent 入口：何时用、怎么调、坑在哪
-scripts/bili.py          # 唯一可执行文件，110 个子命令
+scripts/bili.py          # 唯一可执行文件，118 个子命令
 references/
   auth.md                # 登录态：导入 / 扫码 / 凭证纪律
   endpoints.md           # 公开接口 + 创作中心端点表
@@ -216,7 +219,7 @@ references/
 
 版本号只有两个落点：`CHANGELOG.md` 顶部和 `scripts/bili.py` 的 `VERSION`，CI 会校验两者一致。
 
-- `ci.yml`：每次 push / PR 跑版本一致性、`py_compile`、`--version`、`--help`、110 个子命令数量、`SKILL.md` frontmatter，检查没有登录态文件；另有三组离线测试（Python 3.9–3.13、Windows 3.12）和一次 `pip install .` 后的 `bili --version`。全程不访问 bilibili。
+- `ci.yml`：每次 push / PR 跑版本一致性、`py_compile`、`--version`、`--help`、118 个子命令数量、`SKILL.md` frontmatter，检查没有登录态文件；另有三组离线测试（Python 3.9–3.13、Windows 3.12）和一次 `pip install .` 后的 `bili --version`。全程不访问 bilibili。
 - `release.yml`：只有 `CHANGELOG.md` 变更或手动触发时运行。读顶部版本号，同名 Release 已存在就跳过；否则打包 `bilibili-skill-<版本>.zip`（只含 SKILL.md、脚本、references、README、LICENSE、requirements），抽 CHANGELOG 当前段落当 release notes，再创建 Release。
 
 本地提交前至少跑：

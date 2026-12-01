@@ -53,7 +53,7 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
@@ -1253,7 +1253,7 @@ def cmd_download(c: BiliClient, a) -> dict:
     saved, errors = [], []
     if d.get("durl"):
         mp4_path = os.path.join(out_dir, base + ".mp4")
-        if os.path.exists(mp4_path) and not a.overwrite and not a.resume:
+        if os.path.exists(mp4_path) and not a.overwrite and (not a.resume or not os.path.exists(mp4_path + ".part")):
             return compact({**plan, "files": [{"path": mp4_path, "skipped": True, "reason": "已存在"}]})
         urls = [x.get("url") for x in d["durl"] if x.get("url")]
         if not urls:
@@ -1354,7 +1354,7 @@ def _download_with_backups(c: BiliClient, item: dict, path: str, max_bytes: int 
 
 def _download_video(c: BiliClient, item: dict, path: str, max_bytes: int | None,
                     retry: int = 2, resume: bool = False) -> int:
-    if os.path.exists(path) and not resume:
+    if os.path.exists(path) and (not resume or not os.path.exists(path + ".part")):
         return os.path.getsize(path)
     return _download_with_backups(c, item, path, max_bytes, retry=retry, resume=resume)
 

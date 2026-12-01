@@ -5,6 +5,14 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.8.1] - 2026-12-01
+
+修复 `download --resume` 对已完成文件的重复下载。
+
+### Fixed
+
+- `download --resume` 在目标文件已存在且没有 `.part` 时直接跳过，不再把完整文件重新下载一遍；只有存在 `.part` 时才走 Range 续传。DASH 音视频和 MP4 分片两条路径都生效。
+
 ## [0.8.0] - 2026-12-01
 
 在 v0.7.0 的下载/报告基础上补齐安全、全量翻页、断点续传、HTML 报告、转录、缓存、直播监控和多账号档案，命令总数 110 → 118。

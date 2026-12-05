@@ -53,7 +53,7 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.8.1"
+VERSION = "0.9.0"
 
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
@@ -2577,6 +2577,323 @@ def cmd_creator_survey(c: BiliClient, a) -> dict:
     return compact({"type": a.type, "type_name": TREND_TYPES[a.type], "survey": d})
 
 
+# ---------------------------------------------------------------- 创作中心：稿件诊断（按 2026-12-05 实测接口收录）
+
+def _member_get(c: BiliClient, path: str, params: dict | None = None):
+    """member 域只读 GET：临时把 Referer/Origin 切到 member 域。
+
+    实测用主站 Referer 调 member 接口会偶发 -352 或空 data，所以这里显式切一次再复原，
+    不影响同一个 client 后续调主站接口。
+    """
+    url = path if path.startswith("http") else f"{MEMBER}/{path.lstrip('/')}"
+    headers = getattr(getattr(c, "s", None), "headers", None)
+    if headers is None:                      # 离线测试里的假客户端没有真 session
+        return c.get_json(url, params, raw_response=True)
+    old_ref, old_org = headers.get("Referer"), headers.get("Origin")
+    headers["Referer"], headers["Origin"] = MEMBER + "/", MEMBER
+    try:
+        return c.get_json(url, params, raw_response=True)
+    finally:
+        if old_ref is None:
+            headers.pop("Referer", None)
+        else:
+            headers["Referer"] = old_ref
+        if old_org is None:
+            headers.pop("Origin", None)
+        else:
+            headers["Origin"] = old_org
+
+
+def _member_data(c: BiliClient, path: str, params: dict | None = None) -> dict:
+    return (_member_get(c, path, params) or {}).get("data") or {}
+
+
+def _pct(v):
+    """创作中心的比例字段是万分位（1410 = 14.1%），统一转成百分比两位小数。"""
+    try:
+        return round(float(v) / 100, 2)
+    except (TypeError, ValueError):
+        return None
+
+
+def _quit_series(rows) -> list:
+    """把 [{duration_key,num}] 的留存点转成「第几秒 + 可读时间 + 人数」。"""
+    out = []
+    for it in rows or []:
+        if not isinstance(it, dict):
+            continue
+        sec = it.get("duration_key")
+        out.append(compact({"sec": sec, "time": dur_str(sec), "num": it.get("num")}))
+    return out
+
+
+def _cid_of(c: BiliClient, value: str, page: int = 1) -> int:
+    """bvid/avid → 指定分P 的 cid；analyze/graph 只认 cid，给 bvid 会直接报错。"""
+    aid = _resolve_aid(c, value)
+    d = _member_data(c, "x/web/archive/videos", {"aid": aid})
+    vids = d.get("videos") or []
+    if not vids:
+        raise BiliError(-404, f"取不到分P列表：{value}")
+    for v in vids:
+        if to_int(v.get("page")) == page:
+            return to_int(v.get("cid"))
+    return to_int(vids[0].get("cid"))
+
+
+def cmd_creator_retention(c: BiliClient, a) -> dict:
+    """逐点留存：观众在第几秒退出、同分区基准、完播率与平均观看进度。"""
+    _need_csrf(c)
+    cid = a.cid or (_cid_of(c, a.target, a.page) if a.target else 0)
+    if not cid:
+        raise BiliError(-400, "需要 --cid，或给 bvid/avid 让脚本自动取对应分P 的 cid")
+    d = _member_data(c, "x/web/data/v2/archive/analyze/graph", {"cid": cid})
+    if not d:
+        return {"cid": cid, "empty": True,
+                "note": "该稿件暂无留存数据：新稿通常要等 1-2 天，或该分区未开放此分析"}
+    info = d.get("quit_info") or {}
+    return compact({
+        "cid": cid,
+        "quit_info": compact({
+            "avg_play_progress": info.get("avg_play_progress"),
+            "duration": info.get("duration"),
+            "duration_str": dur_str(info.get("duration")),
+            "full_play_ratio": info.get("full_play_ratio"),
+            "full_play_ratio_pct": _pct(info.get("full_play_ratio")),
+            "full_play_ratio_avg": info.get("full_play_ratio_avg"),
+            "full_play_ratio_avg_pct": _pct(info.get("full_play_ratio_avg")),
+            "full_play_ratio_medium": info.get("full_play_ratio_medium"),
+            "pass_peer": info.get("pass_peer"),
+            "pass_star": info.get("pass_star"),
+        }),
+        "viewer_quit": _quit_series(d.get("viewer_quit")),
+        "peer_viewer_quit": _quit_series(d.get("peer_viewer_quit")),
+        "danmaku": compact({"dm": d.get("dm"), "peer_dm": d.get("peer_dm")}),
+        "duration_info": compact(d.get("duration_info") or {}),
+        "note": "viewer_quit 是逐点退出人数，peer_viewer_quit 是同分区基准；full_play_ratio 已换算成百分比",
+    })
+
+
+def cmd_creator_play_analyze(c: BiliClient, a) -> dict:
+    """播放分析四块：封标点击率 / 3 秒跳出 / 互动率 / 播转粉，含同分区中位数与观众标签。"""
+    _need_csrf(c)
+    k, v = bvid_or_aid(a.target)
+    bvid = v if k == "bvid" else c.view(f"av{v}").get("bvid")
+    d = _member_data(c, "x/web/data/archive_diagnose/play_analyze", {"bvid": bvid})
+    if not d:
+        return {"bvid": bvid, "empty": True,
+                "note": "该稿件暂无播放分析数据（发布不足 1-2 天或分区未开放）"}
+    return compact({
+        "bvid": bvid,
+        "viewer_assistant": compact(d.get("viewer_assistant") or {}),
+        "audience": compact(d.get("arc_audience") or {}),
+        "guest_interact": compact(d.get("guest_interact") or {}),
+        "improve_idea": compact(d.get("improve_idea") or {}),
+        "note": "各 *_rate 为接口原值（口径不统一，可能万分位也可能 0-1），只做同账号横向比较",
+    })
+
+
+def cmd_creator_archive_index(c: BiliClient, a) -> dict:
+    """全稿完播率一览：比 creator-archives 多 full_play_ratio 与实时 real_stat（ps 上限 20）。"""
+    _need_csrf(c)
+    ps = min(max(to_int(a.ps, 20), 1), 20)
+    note = None if ps == a.ps else f"archive/index 的 ps 上限是 20，已从 {a.ps} 收窄到 20"
+    pn, rows, pager, pages = a.pn, [], {}, 0
+    while True:
+        d = _member_data(c, "x/web/data/archive/index",
+                         {"pn": pn, "ps": ps, "scene": "archive_compare", "order": a.order})
+        pager = d.get("pager") or pager
+        pages += 1
+        for it in d.get("list") or []:
+            st = it.get("stat") or {}
+            real = it.get("real_stat") or {}
+            rows.append(compact({
+                "bvid": it.get("bvid"), "title": it.get("title"),
+                "duration": it.get("duration"), "duration_str": dur_str(it.get("duration")),
+                "play": st.get("play"), "like": st.get("like"), "coin": st.get("coin"),
+                "favorite": st.get("fav"), "reply": st.get("reply"), "danmaku": st.get("dm"),
+                "full_play_ratio": st.get("full_play_ratio"),
+                "full_play_ratio_pct": _pct(st.get("full_play_ratio")),
+                "real_play": real.get("play"), "real_like": real.get("like"),
+            }))
+        total = to_int(pager.get("total"))
+        batch = d.get("list") or []
+        if not a.all or not batch or len(rows) >= a.max_items or pages >= a.max_pages:
+            break
+        if total and len(rows) >= total:
+            break
+        pn += 1
+    return compact({
+        "page": compact({"pn": a.pn, "ps": ps, "total": pager.get("total", len(rows))}),
+        "pages_fetched": pages, "count": len(rows), "archives": rows,
+        "note": note or "stat 结算到前一日、real_stat 是实时数据；日更表要选对口径",
+    })
+
+
+def cmd_creator_trans_fans(c: BiliClient, a) -> dict:
+    """转粉分析：这支稿带来多少新粉、播转粉率、是否达到分区良好线。"""
+    _need_csrf(c)
+    k, v = bvid_or_aid(a.target)
+    bvid = v if k == "bvid" else c.view(f"av{v}").get("bvid")
+    d = _member_data(c, "x/web/data/archive_diagnose/trans_fans_analyze", {"bvid": bvid})
+    if not d:
+        return {"bvid": bvid, "empty": True, "note": "该稿件暂无转粉数据（新稿需等一天结算）"}
+    block = d.get("play_trans_fan") or {}
+    return compact({"bvid": bvid, "play_trans_fan": compact(block),
+                    "note": "total_play_trans_fan_rate 是播转粉率，is_well 表示是否达到分区良好线"})
+
+
+def cmd_creator_source(c: BiliClient, a) -> dict:
+    """流量来源占比：播放来自哪些端、观众里粉丝与路人各占多少（替代恒为空的 creator-playsource）。"""
+    _need_csrf(c)
+    d = _member_data(c, "x/web/data/v2/overview/source", {"period": a.period})
+    if not d:
+        return {"period": a.period, "empty": True, "note": "该账号暂无来源明细（新号或数据未生成）"}
+
+    def top(dct, n: int = 8) -> list:
+        if not isinstance(dct, dict):
+            return []
+        items = sorted(((k, v) for k, v in dct.items() if isinstance(v, (int, float))),
+                       key=lambda x: -x[1])
+        return [{"channel": k, "value": v} for k, v in items[:n]]
+
+    return compact({
+        "period": a.period,
+        "play_proportion": d.get("play_proportion") or {},
+        "play_top": top(d.get("play_proportion")),
+        "audience_proportion": d.get("audience_proportion") or {},
+        "audience_top": top(d.get("audience_proportion")),
+        "note": "占比是接口原值（不同账号可能是万分位或百分比），只做横向比较，不要直接当百分数读",
+    })
+
+
+def cmd_creator_fans_portrayal(c: BiliClient, a) -> dict:
+    """粉丝画像：年龄四段 / 性别 / 24 小时活跃分布 + 涨粉来源渠道。"""
+    _need_csrf(c)
+    p = _member_data(c, "x/web/data/v2/fans/stat/portrayal", {"period": a.period})
+    s = _member_data(c, "x/web/data/v2/fans/stat/source", {"period": a.period})
+    act = p.get("fans_activity") or []
+    return compact({
+        "period": a.period,
+        "age": compact(p.get("fans_age") or {}),
+        "gender": compact(p.get("fans_gender") or {}),
+        "activity_24h": [{"hour": i, "value": v} for i, v in enumerate(act)],
+        "source": compact(s or {}),
+        "note": "fans_age 的 age_one~four 是四个年龄段；activity_24h 按 0-23 点排列，可用来定发布时间",
+    })
+
+
+def cmd_creator_reply_all(c: BiliClient, a) -> dict:
+    """UP 主稿件评论全量列表：一次拉完一支稿的评论，比逐页调 x/v2/reply 省请求。"""
+    _need_csrf(c)
+    aid = a.oid or (_resolve_aid(c, a.target) if a.target else 0)
+    if not aid:
+        raise BiliError(-400, "需要 bvid/avid，或用 --oid 直接给 aid")
+    pn, rows, page, pages = a.pn, [], {}, 0
+    seen = set()
+    while True:
+        d = _get_data(c, f"{API}/x/v2/reply/up/fulllist",
+                      {"order": a.order, "pn": pn, "ps": a.ps, "type": 1, "oid": aid})[0] or {}
+        page = d.get("page") or page
+        pages += 1
+        for r in d.get("list") or []:
+            if r.get("rpid") in seen:
+                continue
+            seen.add(r.get("rpid"))
+            rows.append(compact({"rpid": r.get("rpid"), "oid": r.get("oid"),
+                                 "root": r.get("root"), "parent": r.get("parent"),
+                                 "dialog": r.get("dialog"), "count": r.get("count"),
+                                 "rcount": r.get("rcount"), "state": r.get("state"),
+                                 "fansgrade": r.get("fansgrade")}))
+        total = to_int(page.get("total"))
+        batch = d.get("list") or []
+        if not a.all or not batch or len(rows) >= a.max_items or pages >= a.max_pages:
+            break
+        if total and len(rows) >= total:
+            break
+        pn += 1
+    return compact({"oid": aid, "page": compact({"pn": a.pn, "ps": a.ps,
+                                                "total": page.get("total", len(rows))}),
+                    "pages_fetched": pages, "count": len(rows), "replies": rows,
+                    "note": "fansgrade 非 0 表示铁粉等级；评论正文需用 comments 命令按 rpid 取"})
+
+
+def cmd_creator_dm_recent(c: BiliClient, a) -> dict:
+    """近期弹幕：带「视频内第几秒」，可直接定位观众在哪个点发弹幕。"""
+    _need_csrf(c)
+    pn, rows, page, pages = a.pn, [], {}, 0
+    seen = set()
+    while True:
+        d = _get_data(c, f"{API}/x/v2/dm/recent", {"pn": pn, "ps": a.ps})[0] or {}
+        page = d.get("page") or page
+        pages += 1
+        for r in d.get("result") or []:
+            key = r.get("id_str") or r.get("id")
+            if key in seen:
+                continue
+            seen.add(key)
+            prog = r.get("progress")
+            rows.append(compact({"id": key, "aid": r.get("aid"), "bvid": r.get("bvid"),
+                                 "oid": r.get("oid"), "progress": prog,
+                                 "progress_str": dur_str(prog), "mode": r.get("mode"),
+                                 "state": r.get("state")}))
+        total = to_int(page.get("total"))
+        batch = d.get("result") or []
+        if not a.all or not batch or len(rows) >= a.max_items or pages >= a.max_pages:
+            break
+        if total and len(rows) >= total:
+            break
+        pn += 1
+    return compact({"page": compact({"pn": a.pn, "ps": a.ps, "total": page.get("total", len(rows))}),
+                    "pages_fetched": pages, "count": len(rows), "danmaku": rows,
+                    "note": "弹幕正文在弹幕管理页才给，这里只有元信息；正文用 danmaku --cid 拉全量"})
+
+
+def cmd_creator_earnings(c: BiliClient, a) -> dict:
+    """收益总览：收益首页 / 结算预估 / 提现记录 / 权益 / 激励计划资格。
+
+    任一接口未开通只记错误码，不中断整条命令——新号全 0 是正常现象，不是接口故障。
+    """
+    _need_csrf(c)
+    errors = []
+
+    def fetch(label: str, path: str, params: dict | None = None):
+        url = path if path.startswith("http") else f"{API}/{path.lstrip('/')}"
+        try:
+            return _get_data(c, url, params)[0]
+        except BiliError as e:
+            errors.append({"section": label, "code": e.code, "message": e.message})
+            return None
+
+    income = fetch("income", "x/earnings/up/index/income", {"period": a.period})
+    judge = fetch("judge_front", "x/earnings/up/index/income/judge_front")
+    withdraw = fetch("withdraw", "x/earnings/up/index/income/withdraw")
+    equity = fetch("equity", "x/earnings/up/index/equity/info")
+    growup = fetch("growup_status", "studio/growup/web/up/status", {"s_locale": "zh_CN"})
+    conf = fetch("show_conf", "x/earnings/show_conf") if a.with_conf else None
+    out = compact({
+        "period": a.period,
+        "income": compact(income or {}),
+        "judge_front": compact(judge or {}),
+        "withdraw": compact(withdraw or {}),
+        "equity": compact(equity or {}),
+        "growup": compact(growup or {}),
+        "config": compact(conf or {}),
+        "errors": errors,
+    })
+    out["note"] = "收益全 0 通常是未结算/未开通，不是接口故障；growup 的 may_apply=False 同理"
+    return out
+
+
+def cmd_creator_tag_recommend(c: BiliClient, a) -> dict:
+    """按分区推荐标签（投稿时可直接挂，比手打更贴分区）。"""
+    _need_csrf(c)
+    d = _member_data(c, "x/vupre/web/tag/recommend", {"typeid": a.tid})
+    tags = d.get("list") or []
+    return compact({"typeid": a.tid, "count": len(tags),
+                    "tags": [compact({"tag": t.get("tag"), "checked": t.get("checked")})
+                             for t in tags]})
+
+
 DEFAULT_DAILY_STORE = os.path.join(os.path.expanduser("~"), ".bilibili-skill", "creator_daily.jsonl")
 
 
@@ -4530,6 +4847,50 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("creator-playsource", "播放来源占比（推荐流/搜索/动态…）", cmd_creator_playsource)
     sp = add("creator-dist", "播放分布：粉丝 vs 路人", cmd_creator_dist)
+
+    sp = add("creator-retention", "稿件逐点留存：退出曲线 + 同分区基准 + 完播率", cmd_creator_retention)
+    sp.add_argument("target", nargs="?", help="bvid/avid；也可只用 --cid")
+    sp.add_argument("--cid", type=int, help="直接给 cid（analyze/graph 只认 cid，不认 bvid）")
+    sp.add_argument("--page", type=int, default=1, help="给 target 时取第几 P 的 cid，默认 1")
+
+    sp = add("creator-play-analyze", "播放分析：封标点击率/3秒跳出/互动率/播转粉", cmd_creator_play_analyze)
+    sp.add_argument("target", help="bvid/avid")
+
+    sp = add("creator-archive-index", "全稿完播率一览（ps 上限 20）", cmd_creator_archive_index)
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=20, help="1-20，超过 20 会自动收窄（该接口硬上限）")
+    sp.add_argument("--order", type=int, default=0)
+    add_all(sp, pages=50, items=5000)
+
+    sp = add("creator-trans-fans", "转粉分析：这支稿带来多少新粉 / 播转粉率", cmd_creator_trans_fans)
+    sp.add_argument("target", help="bvid/avid")
+
+    sp = add("creator-source", "流量来源占比（替代恒为空的 creator-playsource）", cmd_creator_source)
+    sp.add_argument("--period", type=int, default=0)
+
+    sp = add("creator-fans-portrayal", "粉丝画像：年龄/性别/24小时活跃 + 来源渠道", cmd_creator_fans_portrayal)
+    sp.add_argument("--period", type=int, default=0)
+
+    sp = add("creator-reply-all", "UP 主稿件评论全量列表（省去逐页拉评论）", cmd_creator_reply_all)
+    sp.add_argument("target", nargs="?", help="bvid/avid；也可只用 --oid")
+    sp.add_argument("--oid", type=int, help="直接给 aid（与 target 二选一）")
+    sp.add_argument("--order", type=int, default=1)
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=20)
+    add_all(sp, pages=50, items=5000)
+
+    sp = add("creator-dm-recent", "近期弹幕（带视频内时间点）", cmd_creator_dm_recent)
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=20)
+    add_all(sp, pages=50, items=5000)
+
+    sp = add("creator-earnings", "收益总览：首页/结算/提现/权益/激励资格", cmd_creator_earnings)
+    sp.add_argument("--period", type=int, default=1)
+    sp.add_argument("--with-conf", dest="with_conf", action="store_true",
+                    help="附带收益模块配置（incomes/equities 枚举表）")
+
+    sp = add("creator-tag-recommend", "按分区推荐标签（投稿时直接挂）", cmd_creator_tag_recommend)
+    sp.add_argument("--tid", type=int, default=122)
 
     sp = add("creator-survey", "稿件操作来源占比（点赞/投币/收藏…）", cmd_creator_survey)
     sp.add_argument("--type", type=int, default=1)

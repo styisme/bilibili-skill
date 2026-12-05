@@ -252,7 +252,7 @@ class CliSurfaceTest(unittest.TestCase):
     def test_subcommand_count(self):
         parser = bili.build_parser()
         # argparse 私有结构，只在测试里摸一次；数量变了说明命令表被误改
-        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 118)
+        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 128)
 
 
 class RelationHistoryTest(unittest.TestCase):
@@ -496,3 +496,176 @@ class BatchCommandsTest(unittest.TestCase):
             self.assertEqual(second["count"], 1)
             self.assertEqual(second["store_records"], 1)
 
+
+
+class CreatorDiagnoseTest(unittest.TestCase):
+    """2026-12-05 新增的创作中心诊断命令：全部用假客户端跑，不访问 B 站。"""
+
+    class FakeMemberClient:
+        csrf = "jct"
+        s = SimpleNamespace(
+            cookies=SimpleNamespace(get=lambda *a, **k: "sess"),
+            headers={"Referer": "https://www.bilibili.com/", "Origin": "https://www.bilibili.com"},
+        )
+
+        def __init__(self, routes=None, fail=None):
+            self.routes = routes or {}
+            self.fail = fail or {}
+            self.calls = []
+
+        def get_json(self, url, params=None, **kw):
+            params = dict(params or {})
+            self.calls.append((url, params))
+            for frag, (code, msg) in self.fail.items():
+                if frag in url:
+                    raise bili.BiliError(code, msg)
+            for frag, payload in self.routes.items():
+                if frag in url:
+                    return {"code": 0, "data": payload(params) if callable(payload) else payload}
+            return {"code": 0, "data": {}}
+
+        def view(self, value):
+            return {"bvid": "BV1xx411c7mD", "aid": 117698008908626}
+
+    def test_pct_is_permyriad_to_percent(self):
+        self.assertEqual(bili._pct(1410), 14.1)
+        self.assertEqual(bili._pct(10000), 100.0)
+        self.assertIsNone(bili._pct(None))
+        self.assertIsNone(bili._pct("bad"))
+
+    def test_quit_series_adds_readable_time(self):
+        out = bili._quit_series([{"duration_key": 0, "num": 10}, {"duration_key": 75, "num": 3}, "bad"])
+        self.assertEqual(out[1], {"sec": 75, "time": "1:15", "num": 3})
+        self.assertEqual(len(out), 2)
+
+    def test_member_get_switches_and_restores_referer(self):
+        c = self.FakeMemberClient()
+        bili._member_get(c, "x/web/data/test")
+        self.assertEqual(c.calls[0][0], "https://member.bilibili.com/x/web/data/test")
+        # 请求结束后必须复原，否则同一个 client 后续调主站会带着 member Referer
+        self.assertEqual(c.s.headers["Referer"], "https://www.bilibili.com/")
+        self.assertEqual(c.s.headers["Origin"], "https://www.bilibili.com")
+
+    def test_retention_by_cid(self):
+        c = self.FakeMemberClient(routes={"analyze/graph": {
+            "quit_info": {"duration": 192, "full_play_ratio": 1410, "pass_peer": True},
+            "viewer_quit": [{"duration_key": 0, "num": 10}, {"duration_key": 15, "num": 4}],
+            "danmaku": {"dm": 20, "peer_dm": 12},
+        }})
+        a = bili.build_parser().parse_args(["creator-retention", "--cid", "44015812851"])
+        out = bili.cmd_creator_retention(c, a)
+        self.assertEqual(out["cid"], 44015812851)
+        self.assertEqual(out["quit_info"]["full_play_ratio_pct"], 14.1)
+        self.assertEqual(out["viewer_quit"][1]["time"], "0:15")
+        self.assertEqual(c.calls[0][1], {"cid": 44015812851})
+
+    def test_retention_resolves_cid_from_bvid(self):
+        c = self.FakeMemberClient(routes={
+            "archive/videos": {"videos": [{"page": 1, "cid": 111}, {"page": 2, "cid": 222}]},
+            "analyze/graph": {"quit_info": {"duration": 60}},
+        })
+        a = bili.build_parser().parse_args(["creator-retention", "BV1xx411c7mD", "--page", "2"])
+        out = bili.cmd_creator_retention(c, a)
+        self.assertEqual(out["cid"], 222)
+
+    def test_retention_requires_cid_or_target(self):
+        c = self.FakeMemberClient()
+        a = bili.build_parser().parse_args(["creator-retention"])
+        with self.assertRaises(bili.BiliError):
+            bili.cmd_creator_retention(c, a)
+
+    def test_archive_index_clamps_ps_to_20(self):
+        c = self.FakeMemberClient(routes={"archive/index": {
+            "pager": {"pn": 2, "ps": 20, "total": 1},
+            "list": [{"bvid": "BV1", "title": "t", "duration": 192,
+                      "stat": {"play": 100, "full_play_ratio": 1410},
+                      "real_stat": {"play": 120}}],
+        }})
+        a = bili.build_parser().parse_args(["creator-archive-index", "--ps", "50", "--pn", "2"])
+        out = bili.cmd_creator_archive_index(c, a)
+        self.assertEqual(c.calls[0][1]["ps"], 20)
+        self.assertEqual(c.calls[0][1]["pn"], 2)
+        self.assertEqual(c.calls[0][1]["scene"], "archive_compare")
+        self.assertEqual(out["page"]["ps"], 20)
+        self.assertEqual(out["archives"][0]["full_play_ratio_pct"], 14.1)
+        self.assertEqual(out["archives"][0]["real_play"], 120)
+        self.assertIn("上限是 20", out["note"])
+
+    def test_play_analyze_and_trans_fans_accept_aid(self):
+        c = self.FakeMemberClient(routes={
+            "play_analyze": {"viewer_assistant": {"play": 100}, "arc_audience": {"tip": "ok"}},
+            "trans_fans_analyze": {"play_trans_fan": {"is_well": True, "viewer_play_cnt": 9}},
+        })
+        p = bili.build_parser()
+        out = bili.cmd_creator_play_analyze(c, p.parse_args(["creator-play-analyze", "av117698008908626"]))
+        self.assertEqual(out["bvid"], "BV1xx411c7mD")
+        self.assertEqual(out["viewer_assistant"]["play"], 100)
+        out2 = bili.cmd_creator_trans_fans(c, p.parse_args(["creator-trans-fans", "117698008908626"]))
+        self.assertTrue(out2["play_trans_fan"]["is_well"])
+
+    def test_source_and_portrayal_merge(self):
+        c = self.FakeMemberClient(routes={
+            "overview/source": {"play_proportion": {"new_pc": 50, "android": 30, "ios": 20},
+                                "audience_proportion": {"fan": 40, "guest": 60}},
+            "fans/stat/portrayal": {"fans_age": {"age_one": 10}, "fans_gender": {"male": 7},
+                                    "fans_activity": [1, 2, 3]},
+            "fans/stat/source": {"video": 5},
+        })
+        p = bili.build_parser()
+        src = bili.cmd_creator_source(c, p.parse_args(["creator-source"]))
+        self.assertEqual(src["play_top"][0], {"channel": "new_pc", "value": 50})
+        por = bili.cmd_creator_fans_portrayal(c, p.parse_args(["creator-fans-portrayal"]))
+        self.assertEqual(por["age"], {"age_one": 10})
+        self.assertEqual(por["activity_24h"][2], {"hour": 2, "value": 3})
+        self.assertEqual(por["source"], {"video": 5})
+
+    def test_source_empty_is_not_an_error(self):
+        c = self.FakeMemberClient()
+        out = bili.cmd_creator_source(c, bili.build_parser().parse_args(["creator-source"]))
+        self.assertTrue(out["empty"])
+
+    def test_reply_all_paginates_and_dedupes(self):
+        pages = {
+            1: {"page": {"num": 1, "size": 2, "total": 3},
+                "list": [{"rpid": 1, "oid": 9, "count": 0}, {"rpid": 2, "oid": 9, "count": 2}]},
+            2: {"page": {"num": 2, "size": 2, "total": 3},
+                "list": [{"rpid": 2, "oid": 9}, {"rpid": 3, "oid": 9, "rcount": 1}]},
+        }
+        c = self.FakeMemberClient(routes={"reply/up/fulllist": lambda p: pages.get(p["pn"], {})})
+        a = bili.build_parser().parse_args(["creator-reply-all", "BV1xx411c7mD", "--ps", "2", "--all"])
+        out = bili.cmd_creator_reply_all(c, a)
+        self.assertEqual(out["count"], 3)
+        self.assertEqual(out["pages_fetched"], 2)
+        self.assertEqual(out["oid"], 117698008908626)
+        self.assertEqual(out["replies"][-1]["rcount"], 1)
+        self.assertEqual(c.calls[0][1]["type"], 1)
+
+    def test_dm_recent_progress_to_time(self):
+        c = self.FakeMemberClient(routes={"dm/recent": {
+            "page": {"num": 1, "size": 20, "total": 1},
+            "result": [{"id_str": "abc", "aid": 1, "bvid": "BV1", "progress": 75, "mode": 1}],
+        }})
+        out = bili.cmd_creator_dm_recent(c, bili.build_parser().parse_args(["creator-dm-recent"]))
+        self.assertEqual(out["danmaku"][0]["progress_str"], "1:15")
+
+    def test_earnings_tolerates_single_section_failure(self):
+        c = self.FakeMemberClient(
+            routes={"index/income": {"date": {"today": 0}},
+                    "show_conf": {"incomes": [{"enum": 1}]}},
+            fail={"equity/info": (510002, "no permission")},
+        )
+        a = bili.build_parser().parse_args(["creator-earnings", "--with-conf"])
+        out = bili.cmd_creator_earnings(c, a)
+        self.assertEqual(out["income"], {"date": {"today": 0}})
+        self.assertEqual(out["errors"][0]["section"], "equity")
+        self.assertEqual(out["errors"][0]["code"], 510002)
+        self.assertEqual(out["config"], {"incomes": [{"enum": 1}]})
+
+    def test_tag_recommend(self):
+        c = self.FakeMemberClient(routes={"tag/recommend": {"list": [
+            {"tag": "罗小黑", "checked": 1}, {"tag": "手书", "checked": 0}]}})
+        out = bili.cmd_creator_tag_recommend(c, bili.build_parser().parse_args(
+            ["creator-tag-recommend", "--tid", "122"]))
+        self.assertEqual(out["count"], 2)
+        self.assertEqual(out["tags"][0]["tag"], "罗小黑")
+        self.assertEqual(c.calls[0][1], {"typeid": 122})

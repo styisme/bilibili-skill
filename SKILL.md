@@ -314,7 +314,7 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" comments BV1xx411c7mD --save commen
 
 ## 创作中心
 
-`member.bilibili.com` / `api.bilibili.com/studio` 下的接口，全部要 Cookie；写操作（创建/编辑/删除/上传）还必须带 `bili_jct` 作为 csrf。共 36 个命令：23 个只读、13 个写。
+`member.bilibili.com` / `api.bilibili.com/studio` 下的接口，全部要 Cookie；写操作（创建/编辑/删除/上传）还必须带 `bili_jct` 作为 csrf。共 46 个命令：33 个只读、13 个写。
 
 **写操作统一是 dry-run**：不带 `--yes` 只打印将要发送的 method/url/params，不发请求；确认参数无误后加 `--yes` 才真的发。写操作不可撤销，`creator-season-del`/`creator-del-dynamic`/`creator-del-article` 删了就没了，只有用户明确确认才带 `--yes`。
 
@@ -340,6 +340,30 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" video-stats BV1xx411c7mD BV1yy411c7
 
 # 单稿诊断对比（自己这条 vs 同分区中位数）
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-compare BV1xx411c7mD --size 5
+
+# 稿件诊断链：为什么这支涨/不涨（留存 → 播放分析 → 转粉）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-retention BV1xx411c7mD        # 逐点退出 + 同分区基准 + 完播率
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-retention --cid 44015812851   # 已知 cid 时直连（更省一次请求）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-play-analyze BV1xx411c7mD     # 封标点击率/3秒跳出/互动率/播转粉
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-trans-fans BV1xx411c7mD       # 这支稿带来多少新粉
+
+# 全稿完播率总表（ps 上限 20，超过会自动收窄）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-archive-index --ps 20 --all
+
+# 流量来源 / 粉丝画像（creator-playsource 恒空，用 creator-source 代替）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-source
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-fans-portrayal
+
+# 评论 / 弹幕：UP 主视角的批量入口
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-reply-all BV1xx411c7mD --all
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-dm-recent --all
+
+# 收益总览（首页/结算/提现/权益/激励资格，某段未开通只记 errors 不中断）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-earnings
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-earnings --with-conf
+
+# 按分区推荐标签（投稿用）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-tag-recommend --tid 122
 
 # 稿件列表（审核状态）/ 单稿基础信息
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-archives --pn 1 --ps 50 --all
@@ -497,6 +521,16 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `creator-article-trend` | 30 天专栏增量趋势 | `--type 1-8` |
 | `creator-article-stat` | 专栏整体数据 | — |
 | `creator-compare <id>` | 单稿诊断对比 | `--t` `--size` |
+| `creator-retention [id]` | 逐点留存曲线 + 同分区基准 + 完播率 | `--cid` `--page` |
+| `creator-play-analyze <id>` | 封标点击率/3秒跳出/互动率/播转粉 | — |
+| `creator-archive-index` | 全稿完播率一览 | `--pn` `--ps`（≤20） `--order` `--all` |
+| `creator-trans-fans <id>` | 转粉分析 | — |
+| `creator-source` | 流量来源占比（替代恒空的 playsource） | `--period` |
+| `creator-fans-portrayal` | 粉丝年龄/性别/24 小时活跃 + 来源 | `--period` |
+| `creator-reply-all [id]` | UP 主稿件评论全量列表 | `--oid` `--order` `--pn` `--ps` `--all` |
+| `creator-dm-recent` | 近期弹幕（带视频内时间点） | `--pn` `--ps` `--all` |
+| `creator-earnings` | 收益总览（首页/结算/提现/权益/激励资格） | `--period` `--with-conf` |
+| `creator-tag-recommend` | 按分区推荐标签 | `--tid` |
 | `creator-playsource` | 播放来源占比（当前返回空） | — |
 | `creator-dist` | 观众地域/性别/年龄/平台 | — |
 | `creator-survey` | 昨日单稿增量（survey） | `--type 1-8` |

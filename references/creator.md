@@ -35,6 +35,33 @@
 | `creator-desc-format` | `x/vupre/web/archive/desc/format` | `typeid`、`copyright` | `components` 是 JSON 字符串（强制字段/占位提示），脚本已解析成数组 | ✅ 分区 31 有翻唱模板 |
 | `creator-tids` | `x/vupre/web/archive/human/type2/list` | — | `type_list[]`（1001 影视 … 1031 生活经验） | ✅ |
 
+## 稿件诊断接口（2026-12-05 浏览器抓包 + 回放实测收录）
+
+这一组是「这支稿为什么涨/为什么不涨」的完整答案链：留存 → 播放分析 → 转粉，配完播率总表。
+
+| 命令 | 接口 | 参数 | 返回要点 |
+|---|---|---|---|
+| `creator-retention` | `x/web/data/v2/archive/analyze/graph` | **`cid`**（不认 bvid/aid） | `viewer_quit[{duration_key,num}]` 逐点退出、`peer_viewer_quit[]` 同分区基准、`quit_info{avg_play_progress,full_play_ratio,full_play_ratio_avg,full_play_ratio_medium,pass_peer,pass_star}`、`dm/peer_dm`、`duration_info` |
+| `creator-play-analyze` | `x/web/data/archive_diagnose/play_analyze` | `bvid` | `viewer_assistant{play_fan_rate,play_viewer_rate,play}`、`arc_audience{play_viewer_rate,play_viewer_pass_rate,tip}`、`guest_interact{interact_rate,interact_rate_med,interact_pass_rate}`、`improve_idea{fans_tags_all,viewer_tags_all,*_ratio_*}`——就是页面上封标点击率/3 秒跳出/互动率/播转粉四张星级卡 |
+| `creator-archive-index` | `x/web/data/archive/index` | `pn`、`ps`（**上限 20**）、`scene=archive_compare`、`order` | `list[]{bvid,title,cover,duration,stat.full_play_ratio,real_stat}` + `pager`；一次拿全部稿的完播率 |
+| `creator-trans-fans` | `x/web/data/archive_diagnose/trans_fans_analyze` | `bvid` | `play_trans_fan{tip,is_well,viewer_play_cnt,total_new_attention_cnt,total_play_trans_fan_rate}` |
+| `creator-source` | `x/web/data/v2/overview/source` | `period` | `play_proportion{android,h5,ios,new_pc,new_others…}`、`audience_proportion{fan,…}`——恒 null 的 `playsource` 的替代品 |
+| `creator-fans-portrayal` | `x/web/data/v2/fans/stat/portrayal` + `v2/fans/stat/source` | `period` | `fans_age{age_one..four}`、`fans_gender`、`fans_activity[24]`（按 0-23 点）+ 涨粉来源 `video/article/live/space/search/recommend/other` |
+| `creator-reply-all` | `api/x/v2/reply/up/fulllist` | `order=1`、`pn`、`ps`、`type=1`、`oid`=aid | `list[]{rpid,oid,root,parent,dialog,count,rcount,state,fansgrade}` + `page{num,size,total}`；一次拉完一支稿的评论 |
+| `creator-dm-recent` | `api/x/v2/dm/recent` | `pn`、`ps` | `result[]{id_str,aid,bvid,oid,mid_hash,progress,state}` + `page`；`progress` 是视频内秒数 |
+| `creator-earnings` | `x/earnings/up/index/income`、`/judge_front`、`/withdraw`、`/equity/info`、`x/earnings/show_conf`、`studio/growup/web/up/status` | `period`、`s_locale=zh_CN` | 收益首页 `date{datex,today,thirty_days_ago,…}`、结算预估、提现、权益列表、激励资格 `status[]{account_state,may_apply,forbid_type}`；任一段失败只记 `errors[]` 不中断 |
+| `creator-tag-recommend` | `x/vupre/web/tag/recommend` | `typeid` | `list[10]{tag,checked,request_id}` |
+
+实测口径（同一 Lv4 账号、38 支稿；探测细节见 `docs/creator-endpoints-probe-2026-12-05.md`）：
+
+- `analyze/graph` 的采样粒度按片长自适应：192s → 15s×13 点，169s → 10s×17 点，别假设固定间隔。
+- `full_play_ratio` 是**万分位**：1410 = 14.1%。`archive/index` 的 `stat` 与 `quit_info` 口径一致，脚本统一额外给 `*_pct`。
+- `archive/index` 的 `ps` 上限 20，传 50 直接 `-400`；`archives/sp` 才能 50，两者别混。
+- `stat/graph`、`fans/stat/graph` 必须显式 `type`（`play` / `all_fans`），缺了分别报 20980、5000003，且不提示缺哪个参数。
+- member 域请求必须带 `Referer: https://member.bilibili.com/` 与 `Origin: https://member.bilibili.com`，否则偶发 -352 或空 data；脚本内部临时切换后复原。
+- 前端额外带的 `x-bili-locale-json`、`x-bili-device-req-json`、`t`、`tmid` 可省略，不影响返回。
+- `v2/overview/stat/graph` 的 `type` 实测 `play`/`dm` 可用，其余按 `pandect` 8 类推测，未逐一验证。
+
 ## 合集写接口（表单，均需 csrf）
 
 | 命令 | 接口 | 参数 |
@@ -109,3 +136,20 @@ Lv4 旧号（36 粉，0 合集，1 个稿件）：`season/add` **同样 20082**�
 - 封面上传 `cover` 必须 `data:image/*;base64,` 前缀，纯 base64 回 `-400`（实测 A/B 对比得到）。
 - 错误 URL 里会带 `?csrf=...`，脚本在所有 BiliError/日志里统一打成 `csrf=***`，别在别处再回显。
 - `season/add` 上游文档 URL 少一个 `h`（写成 `ttps://`）。
+
+## 已确认下线/无权限的创作中心路径（2026-12-05 实测，别重复踩）
+
+87 个路径回放里 10 个不通，原因分三类，都不是「接口写错了」：
+
+| 路径 | 结果 | 真实原因 |
+|---|---|---|
+| `x/web/data/playsource` | `data: null` | 已被 `v2/overview/source` 取代 |
+| `x/web/data/archive/stat/query/latest` | `data: null` | 该账号未结算 |
+| `x/web/danmu/list` | `-400` | 路径不存在 |
+| `x/web/reply/list` | `404` | 路径不存在 |
+| `x/material/up/check` | `405` | 需要 POST 或上传票 |
+| `x/web/appeal/v2/list` | `data: null` | 该账号无申诉 |
+| `x/web/elec/income_center` | `data: null` | 未开通 |
+| `x2/creative/web/season/used` | `data: null` | 空 |
+| `x/web/medal/status` | `510002` | up 主没有勋章资格，权限问题 |
+| `studio/growup/web/up/status` | `may_apply=False` | 激励计划不满足准入，同样是权限

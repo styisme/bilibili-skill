@@ -5,6 +5,30 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.9.0] - 2026-12-05
+
+按创作中心 87 个路径的实测回放结果，补齐「稿件诊断」能力链，命令总数 118 → 128，创作中心只读 23 → 33。
+
+### Added
+
+- `creator-retention [id] --cid --page` → `v2/archive/analyze/graph`：逐点退出人数 `viewer_quit`、同分区基准 `peer_viewer_quit`、`quit_info`（平均观看进度 / 完播率 / 同分区中位数对比 / `pass_peer` / `pass_star`）。接口只认 `cid`，给 bvid/avid 时脚本自动从分P列表取对应 cid。
+- `creator-play-analyze <id>` → `archive_diagnose/play_analyze`：封标点击率、3 秒跳出率、互动率、播转粉四块数据 + 同分区中位数 + 观众标签对比。
+- `creator-archive-index --pn --ps --order --all` → `archive/index`：全稿完播率一览，比 `creator-archives` 多 `full_play_ratio` 与实时 `real_stat`；`ps` 超过该接口硬上限 20 时自动收窄并在 `note` 里说明。
+- `creator-trans-fans <id>` → `archive_diagnose/trans_fans_analyze`：这支稿带来多少新粉、播转粉率、是否达到分区良好线。
+- `creator-source --period` → `v2/overview/source`：流量来源与观众构成，替代恒为 `data: null` 的 `creator-playsource`。
+- `creator-fans-portrayal --period` → `v2/fans/stat/portrayal` + `v2/fans/stat/source`：年龄四段、性别、24 小时活跃分布、涨粉渠道。
+- `creator-reply-all [id] --oid --order --pn --ps --all` → `x/v2/reply/up/fulllist`：一支稿的评论一次拉完，按 `rpid` 去重。
+- `creator-dm-recent --pn --ps --all` → `x/v2/dm/recent`：近期弹幕带视频内时间点（`progress_str`）。
+- `creator-earnings --period --with-conf` → `x/earnings/up/index/*` + `show_conf` + `studio/growup/web/up/status`：收益首页、结算预估、提现、权益、激励计划资格；任一段未开通只记进 `errors[]`，不中断整条命令。
+- `creator-tag-recommend --tid` → `x/vupre/web/tag/recommend`：按分区推荐标签，投稿时直接挂。
+
+### Changed
+
+- 新增 `_member_get`：调 member 域时临时把 `Referer`/`Origin` 切到 `https://member.bilibili.com`，请求结束后复原（用主站 Referer 会偶发 -352 或空 data）。
+- 比例字段统一换算：`full_play_ratio` 等万分位值额外输出 `*_pct`（1410 → 14.1），原始值保留。
+- `references/creator.md` 增补「稿件诊断接口」小节和 10 条已确认下线/无权限路径；探测原始记录归档到 `docs/creator-endpoints-probe-2026-12-05.md`。
+- 测试 74 → 88（新增留存、完播率、评论/弹幕分页去重、收益容错、Referer 复原等 14 条离线用例）；子命令计数断言 118 → 128。
+
 ## [0.8.1] - 2026-12-01
 
 修复 `download --resume` 对已完成文件的重复下载。

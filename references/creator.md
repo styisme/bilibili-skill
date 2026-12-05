@@ -62,6 +62,46 @@
 - 前端额外带的 `x-bili-locale-json`、`x-bili-device-req-json`、`t`、`tmid` 可省略，不影响返回。
 - `v2/overview/stat/graph` 的 `type` 实测 `play`/`dm` 可用，其余按 `pandect` 8 类推测，未逐一验证。
 
+## 其余实测只读接口（同批全量收录）
+
+| 命令 | 接口 | 参数 | 返回要点 |
+|---|---|---|---|
+| `creator-overview-num` | `v2/overview/stat/num` | `period=0`、`tab=0\|1\|2` | `play/fan/like/fav/coin/reply/dm/share` + `*_last` |
+| `creator-overview-graph` | `v2/overview/stat/graph` | **`type` 必传**、`period` | `tendency`、`data_tendency`、`tendency_rank`；缺 type 报 20980 |
+| `creator-overview-compare` | `v2/overview/compare` | `period`、`type` | 账号 vs 同类中位数：`fans/avs/play/like/new_fans/replydm` + `*_mid` |
+| `creator-index-stat` | `x/web/data/index/stat` | — | `total_click/total_dm/total_reply/total_fans/total_fav/total_like…` |
+| `creator-elec-graph` | `v3/overview/elec/graph` | `period=1`、`typ=0` | 收益 30 天 `[{date_key,total_inc}]` |
+| `creator-elec-num` | `v3/overview/elec/num` | `period=1` | `all_total/month_total/custom_total/month_switch` |
+| `creator-grey` | `v2/grey`、`account_diagnose/grey`、`archive_diagnose/grey`、`x/vupre/web/archive/white`、`index/v2/gray`、`x/web/white` | `--scope` | 各灰度位；判「别人有我没有」先查这里 |
+| `creator-data-archive` | `x/web/data/archive` | `aid` | `stat`、`group{fans,guest}`、`play{avg_duration,duration,rate}`、`area` |
+| `creator-archive-limit` | `archive_diagnose/limit` | `bvid` | `limit_state/limit_reason/limit_url` |
+| `creator-archive-view` | `v3/archive/view` | `aid` 或 `bvid` | 基础信息 + `state/limit_state/limit_reason/pubtime/ctime` |
+| `creator-stat-latest` | `archive/stat/query/latest` | — | 本账号 `data:null`（未结算） |
+| `creator-fans-num` | `v2/fans/stat/num` | `period` | `follow/follow_last/unfollow/all_fans/all_fans_acc` |
+| `creator-fans-graph` | `v2/fans/stat/graph` | **`type=all_fans`**、`period` | `tendency`、`data_tendency`；缺 type 报 5000003 |
+| `creator-fans-summary` | `x/web/data/fan` | — | `summary{active,da,dm,co,elec}`、`rank_list{dynamic_act,video_act,video_play}` |
+| `creator-active-trend` | `x/web/data/trend` | — | `fan{tag,ty}`、`not_fan{tag,ty}` 活跃时段 |
+| `creator-medal` | `x/web/medal/fans\|rank\|recent\|status` | `pn`、`ps` | 无勋章账号回 `510002` 或 `data:null` |
+| `creator-manage-summary` | `x/web/archives` | `pn`、`ps`、`status` | `class{pubed,not_pubed,is_pubing}`、`apply_count`、`type[21]` |
+| `creator-archive-filters` | `x/web/archive/list/pre` | — | `sort_fields[5]`、`play_type` |
+| `creator-drafts` | `x/vupre/web/draft/list` | `pn`、`ps` | `list[]{id,mid,cid,title,cover,body,mtime,duration}`；脚本只给 `body_len` |
+| `creator-appeals` | `x/web/appeal/v2/list` | `pn`、`ps` | 无申诉时 `data:null` |
+| `creator-subtitle-videos` | `x/web/archive/audio/simple` | `aid` | `simple_arc_videos[]{archive,videos}`、`page` |
+| `creator-adorders` | `x/vupre/web/archive/adorder/list` | `pn`、`ps` | `satisfy_status`、`official_declare` |
+| `creator-dm-manage` | `x/web/danmu/recent` | `pn`、`ps` | `list[]{id_str,aid,bvid,type,oid,msg}`、`total_items`、`normal/sub/spec_count`——带正文，是 `dm/recent` 的 member 镜像 |
+| `creator-elec-wallet` | `x/web/elec/balance` | — | `wallet{balance}`、`bpay_account`、`brokerage_audit` |
+| `creator-elec-plan` | `x/web/elec/user` | — | `mid/state/reason` |
+| `creator-elec-income-center` | `x/web/elec/income_center` | — | 未开通为 `data:null` |
+| `creator-earnings-activity` | `x/earnings/up/index/activity` | — | 收益活动投放 |
+| `creator-growup-banner` | `studio/growup/web/banner/list` | — | 激励计划 banner |
+| `creator-watermark` | `x/web/watermark` | — | `state/type/position` |
+| `creator-switch` | `x/web/switch` | — | 账号开关集合 + `face`；脚本只给 `face`、键名与布尔/数字开关 |
+| `creator-set-info` | `x/h5/set/info` | — | `auto_reply/auto_subtitle/download/mcn` |
+| `creator-protection` | `x2/creative/web/creation/protection/hot/state` + `/audit` | — | `state`、`audit_state/unfreeze/join_num` |
+| `creator-season-used` | `x2/creative/web/season/used` | — | 多为 `data:null` |
+| `creator-home` | `index/full|newcomer|tool|scrolls|notify|v2/gray`、`web/pagetip/list`、`web/feedback/newtags`、`web/openscreen/list`、`web/activity/index`、`askb/api/session/home_cards`、`askb/api/report/creative`、`c/data/public/pre`、`c/coupon/web/flow/coupon/tips` | `--what` | 运营位，多数字段为运营投放，收录价值低但可探测账号是否命中灰度 |
+
+
 ## 合集写接口（表单，均需 csrf）
 
 | 命令 | 接口 | 参数 |

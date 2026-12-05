@@ -53,7 +53,7 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
@@ -2894,6 +2894,410 @@ def cmd_creator_tag_recommend(c: BiliClient, a) -> dict:
                              for t in tags]})
 
 
+# ---------------------------------------------------------------- 创作中心：其余实测只读接口（2026-12-05 全量收录）
+
+# 灰度开关表：同一份代码在不同账号上界面不一样时，先查这里再怀疑接口
+GREY_SCOPES = {
+    "data": "x/web/data/v2/grey",
+    "account": "x/web/data/account_diagnose/grey",
+    "archive": "x/web/data/archive_diagnose/grey",
+    "white": "x/vupre/web/archive/white",
+    "new": "x/web/index/v2/gray",
+    "web": "x/web/white",
+}
+
+# 首页与运营位。做成一个命令 + 白名单，避免把十几个低价值路径塞成十几个子命令
+CREATOR_HOME = {
+    "full": "x/web/index/full",
+    "newcomer": "x/web/index/newcomer",
+    "tool": "x/web/index/tool",
+    "scrolls": "x/web/index/scrolls",
+    "notify": "x/web/index/notify",
+    "pagetip": "x/web/pagetip/list",
+    "feedback": "x/web/feedback/newtags",
+    "openscreen": "x/web/openscreen/list",
+    "activity": "x/web/activity/index",
+    "assistant": "askb/api/session/home_cards",
+    "ai-report": "askb/api/report/creative",
+    "c-public": "c/data/public/pre",
+    "coupon": "c/coupon/web/flow/coupon/tips",
+}
+
+# 粉丝勋章四件套：无勋章账号统一回 510002 / null，属权限不属故障
+MEDAL_PATHS = {
+    "fans": "x/web/medal/fans",
+    "rank": "x/web/medal/rank",
+    "recent": "x/web/medal/recent",
+    "status": "x/web/medal/status",
+}
+
+
+def _maybe_trend(rows):
+    """曲线字段若是 [{date_key,total_inc}] 就换成可读日期，否则原样返回。"""
+    if isinstance(rows, list) and rows and isinstance(rows[0], dict) and "date_key" in rows[0]:
+        return _trend_list(rows)
+    return rows
+
+
+def _creator_ok(c: BiliClient, path: str, params: dict | None = None) -> dict:
+    """读 member 域接口；空数据统一成 empty 标记（新号大量接口返回 data:null）。"""
+    d = _member_data(c, path, params)
+    if not d:
+        return {"empty": True, "note": "接口返回 data:null：新号/未开通/该账号无数据，不是故障"}
+    return d
+
+
+def cmd_creator_overview_num(c: BiliClient, a) -> dict:
+    """数据中心核心数字卡片：play/fan/like/fav/coin/reply/dm/share 及各自 *_last。"""
+    _need_csrf(c)
+    d = _member_data(c, "x/web/data/v2/overview/stat/num", {"period": a.period, "tab": a.tab})
+    return compact({"period": a.period, "tab": a.tab, "numbers": d,
+                    "note": None if d else "该 tab 暂无数据"})
+
+
+def cmd_creator_overview_graph(c: BiliClient, a) -> dict:
+    """账号级曲线：tendency / data_tendency / tendency_rank（type 必传，缺了报 20980）。"""
+    _need_csrf(c)
+    d = _member_data(c, "x/web/data/v2/overview/stat/graph", {"period": a.period, "type": a.type})
+    return compact({"period": a.period, "type": a.type,
+                    "tendency": _maybe_trend(d.get("tendency")),
+                    "data_tendency": d.get("data_tendency"),
+                    "rank": d.get("tendency_rank"),
+                    "note": None if d else "该账号暂无曲线数据"})
+
+
+def cmd_creator_index_stat(c: BiliClient, a) -> dict:
+    """累计总数（比 index/stat 更全）：total_click/total_dm/total_reply/total_fans/total_fav/total_like…"""
+    _need_csrf(c)
+    return compact({"totals": _creator_ok(c, "x/web/data/index/stat")})
+
+
+def cmd_creator_elec_graph(c: BiliClient, a) -> dict:
+    """收益 30 天曲线：[{date_key,total_inc}]（v3 版，typ=0 为默认口径）。"""
+    _need_csrf(c)
+    d = _member_data(c, "x/web/data/v3/overview/elec/graph", {"period": a.period, "typ": a.typ})
+    rows = _trend_list(d.get("list") if isinstance(d, dict) else d)
+    return compact({"period": a.period, "typ": a.typ, "days": len(rows), "trend": rows,
+                    "note": None if rows else "该账号暂无收益曲线（未开通收益）"})
+
+
+def cmd_creator_elec_num(c: BiliClient, a) -> dict:
+    """收益数字：all_total / month_total / custom_total / month_switch。"""
+    _need_csrf(c)
+    return compact({"period": a.period,
+                    "elec": _creator_ok(c, "x/web/data/v3/overview/elec/num", {"period": a.period})})
+
+
+def cmd_creator_overview_compare(c: BiliClient, a) -> dict:
+    """账号 vs 同类创作者中位数：fans/avs/play/like/new_fans/replydm 及 *_mid。"""
+    _need_csrf(c)
+    return compact({"period": a.period, "type": a.type,
+                    "compare": _creator_ok(c, "x/web/data/v2/overview/compare",
+                                           {"period": a.period, "type": a.type})})
+
+
+def cmd_creator_grey(c: BiliClient, a) -> dict:
+    """灰度开关表：某功能「别人有我为什么没有」先查这里；--scope all 一次拉全。"""
+    _need_csrf(c)
+    names = list(GREY_SCOPES) if a.scope == "all" else [a.scope]
+    out = {n: _member_data(c, GREY_SCOPES[n]) for n in names}
+    ok = {k: v for k, v in out.items() if v}
+    return compact({"scopes": ok,
+                    "note": None if ok else "所有灰度接口都返回空（通常意味着该功能对当前账号未开放）"})
+
+
+def cmd_creator_data_archive(c: BiliClient, a) -> dict:
+    """单稿数据面板（aid 维度）：stat 互动数、group 粉丝/路人拆分、play 时长与完播、area 分区。"""
+    _need_csrf(c)
+    d = _member_data(c, "x/web/data/archive", {"aid": a.aid})
+    if not d:
+        return {"aid": a.aid, "empty": True, "note": "该稿件暂无数据面板（新稿或不属于本账号）"}
+    play = d.get("play") or {}
+    return compact({"aid": a.aid, "stat": compact(d.get("stat") or {}),
+                    "group": compact(d.get("group") or {}),
+                    "play": compact({"avg_duration": play.get("avg_duration"),
+                                     "avg_duration_str": dur_str(play.get("avg_duration")),
+                                     "duration": play.get("duration"),
+                                     "rate": play.get("rate")}),
+                    "area": d.get("area")})
+
+
+def cmd_creator_archive_limit(c: BiliClient, a) -> dict:
+    """稿件流量限制状态：limit_state / limit_reason / limit_url（被限流时页面那条提示）。"""
+    _need_csrf(c)
+    k, v = bvid_or_aid(a.target)
+    bvid = v if k == "bvid" else c.view(f"av{v}").get("bvid")
+    d = _member_data(c, "x/web/data/archive_diagnose/limit", {"bvid": bvid})
+    return compact({"bvid": bvid, "limit_state": d.get("limit_state"),
+                    "limit_reason": d.get("limit_reason"), "limit_url": d.get("limit_url"),
+                    "note": None if d else "该稿件没有限流记录（或接口未返回）"})
+
+
+def cmd_creator_archive_view(c: BiliClient, a) -> dict:
+    """v3 稿件视图：基础信息 + state / limit_state / limit_reason / pubtime / ctime。"""
+    _need_csrf(c)
+    if a.bvid:
+        params = {"bvid": a.bvid}
+    elif a.aid:
+        params = {"aid": a.aid}
+    else:
+        raise BiliError(-400, "需要 --bvid 或 --aid")
+    d = _member_data(c, "x/web/data/v3/archive/view", params)
+    if not d:
+        return {"empty": True, "note": "取不到稿件视图（aid/bvid 不属于本账号或已删除）"}
+    return compact({"bvid": d.get("bvid") or a.bvid, "aid": d.get("aid") or a.aid,
+                    "title": d.get("title"), "state": d.get("state"),
+                    "limit_state": d.get("limit_state"), "limit_reason": d.get("limit_reason"),
+                    "pubtime": ts_str(d.get("pubtime")), "ctime": ts_str(d.get("ctime")),
+                    "keys": sorted(d.keys())[:40]})
+
+
+def cmd_creator_stat_latest(c: BiliClient, a) -> dict:
+    """稿件结算数据最新快照（多数账号返回 data:null，等结算后才有）。"""
+    _need_csrf(c)
+    return compact({"latest": _creator_ok(c, "x/web/data/archive/stat/query/latest")})
+
+
+def cmd_creator_fans_num(c: BiliClient, a) -> dict:
+    """粉丝数字卡：follow / follow_last / unfollow / all_fans / all_fans_acc。"""
+    _need_csrf(c)
+    return compact({"period": a.period,
+                    "fans": _creator_ok(c, "x/web/data/v2/fans/stat/num", {"period": a.period})})
+
+
+def cmd_creator_fans_graph(c: BiliClient, a) -> dict:
+    """粉丝曲线（type 必传，实测 all_fans；new_fans 报 5000003）。"""
+    _need_csrf(c)
+    d = _member_data(c, "x/web/data/v2/fans/stat/graph", {"period": a.period, "type": a.type})
+    return compact({"period": a.period, "type": a.type,
+                    "tendency": _maybe_trend(d.get("tendency")),
+                    "data_tendency": d.get("data_tendency"),
+                    "note": None if d else "该账号暂无粉丝曲线"})
+
+
+def cmd_creator_fans_summary(c: BiliClient, a) -> dict:
+    """粉丝概况 + 三个榜单：summary{active,da,dm,co,elec}、rank_list{dynamic_act,video_act,video_play}。"""
+    _need_csrf(c)
+    d = _member_data(c, "x/web/data/fan")
+    if not d:
+        return {"empty": True, "note": "该账号暂无粉丝概况（新号）"}
+    return compact({"summary": compact(d.get("summary") or {}),
+                    "rank_list": compact(d.get("rank_list") or {})})
+
+
+def cmd_creator_active_trend(c: BiliClient, a) -> dict:
+    """粉丝 / 非粉丝的活跃时段，用来定发布时间。"""
+    _need_csrf(c)
+    d = _member_data(c, "x/web/data/trend")
+    return compact({"fan": d.get("fan"), "not_fan": d.get("not_fan"),
+                    "note": None if d else "该账号暂无活跃时段数据"})
+
+
+def cmd_creator_medal(c: BiliClient, a) -> dict:
+    """粉丝勋章：fans 粉丝榜 / rank 排行 / recent 近期涨粉 / status 资格。
+
+    无勋章账号会统一回 510002 或 data:null，这是权限不是接口故障，别重试。
+    """
+    _need_csrf(c)
+    try:
+        d = _member_data(c, MEDAL_PATHS[a.what], {"pn": a.pn, "ps": a.ps})
+        return compact({"what": a.what, "data": d, "note": None if d else "该账号无勋章数据"})
+    except BiliError as e:
+        return compact({"what": a.what, "code": e.code, "message": e.message,
+                        "note": "510002 = up 主没有勋章资格（权限问题），不是接口坏"})
+
+
+def cmd_creator_manage_summary(c: BiliClient, a) -> dict:
+    """稿件列表页统计壳：class{pubed,not_pubed,is_pubing}、apply_count、type[]。"""
+    _need_csrf(c)
+    d = _member_data(c, "x/web/archives", {"pn": a.pn, "ps": a.ps, "status": a.status})
+    return compact({"class": compact(d.get("class") or {}),
+                    "apply_count": compact(d.get("apply_count") or {}),
+                    "types": d.get("type"),
+                    "note": None if d else "该账号暂无稿件统计"})
+
+
+def cmd_creator_archive_filters(c: BiliClient, a) -> dict:
+    """稿件列表筛选项：sort_fields[] 与 play_type。"""
+    _need_csrf(c)
+    d = _member_data(c, "x/web/archive/list/pre")
+    return compact({"sort_fields": d.get("sort_fields"), "play_type": d.get("play_type"),
+                    "note": None if d else "接口返回空"})
+
+
+def cmd_creator_drafts(c: BiliClient, a) -> dict:
+    """草稿箱：id / cid / title / cover / mtime / duration（正文默认只给长度）。"""
+    _need_csrf(c)
+    pn, rows, pages = a.pn, [], 0
+    while True:
+        d = _member_data(c, "x/vupre/web/draft/list", {"pn": pn, "ps": a.ps})
+        pages += 1
+        batch = d.get("list") or []
+        for it in batch:
+            rows.append(compact({"id": it.get("id"), "mid": it.get("mid"), "cid": it.get("cid"),
+                                 "title": it.get("title"), "cover": it.get("cover"),
+                                 "duration": it.get("duration"),
+                                 "duration_str": dur_str(it.get("duration")),
+                                 "mtime": ts_str(it.get("mtime")),
+                                 "body_len": len(it.get("body") or "")}))
+        if (not a.all or not batch or len(batch) < a.ps
+                or pages >= a.max_pages or len(rows) >= a.max_items):
+            break
+        pn += 1
+    return compact({"page": compact({"pn": a.pn, "ps": a.ps}), "pages_fetched": pages,
+                    "count": len(rows), "drafts": rows,
+                    "note": "body 是草稿正文，这里只给长度；要全文用 raw 直连接口"})
+
+
+def cmd_creator_appeals(c: BiliClient, a) -> dict:
+    """申诉列表（无申诉时返回 data:null）。"""
+    _need_csrf(c)
+    return compact({"appeals": _creator_ok(c, "x/web/appeal/v2/list", {"pn": a.pn, "ps": a.ps})})
+
+
+def cmd_creator_subtitle_videos(c: BiliClient, a) -> dict:
+    """字幕管理用：某稿件下可挂字幕的分P 列表。"""
+    _need_csrf(c)
+    d = _member_data(c, "x/web/archive/audio/simple", {"aid": a.aid})
+    first = (d.get("simple_arc_videos") or [{}])[0] or {}
+    vids = first.get("videos") or []
+    return compact({"aid": a.aid, "count": len(vids),
+                    "videos": [compact({"cid": v.get("cid"), "index": v.get("index"),
+                                        "title": v.get("title")}) for v in vids],
+                    "page": compact(d.get("page") or {}),
+                    "note": None if vids else "该稿件没有可分P 或字幕数据"})
+
+
+def cmd_creator_adorders(c: BiliClient, a) -> dict:
+    """商单列表：satisfy_status、official_declare。"""
+    _need_csrf(c)
+    d = _member_data(c, "x/vupre/web/archive/adorder/list", {"pn": a.pn, "ps": a.ps})
+    return compact({"list": d.get("list"),
+                    "satisfy_status": compact(d.get("satisfy_status") or {}),
+                    "official_declare": compact(d.get("official_declare") or {}),
+                    "note": None if d else "该账号没有商单"})
+
+
+def cmd_creator_dm_manage(c: BiliClient, a) -> dict:
+    """弹幕管理页数据源（member 域镜像）：带正文 msg 与正常/智能/特殊分类计数。"""
+    _need_csrf(c)
+    pn, rows, pages, total = a.pn, [], 0, 0
+    last = {}
+    while True:
+        d = _member_data(c, "x/web/danmu/recent", {"pn": pn, "ps": a.ps})
+        last = d or last
+        pages += 1
+        batch = d.get("list") or []
+        for it in batch:
+            rows.append(compact({"id": it.get("id_str") or it.get("id"), "aid": it.get("aid"),
+                                 "bvid": it.get("bvid"), "type": it.get("type"),
+                                 "oid": it.get("oid"), "msg": it.get("msg")}))
+        total = to_int(d.get("total_items")) or total
+        if (not a.all or not batch or len(batch) < a.ps
+                or pages >= a.max_pages or len(rows) >= a.max_items):
+            break
+        if total and len(rows) >= total:
+            break
+        pn += 1
+    return compact({"page": compact({"pn": a.pn, "ps": a.ps, "total": total or len(rows)}),
+                    "pages_fetched": pages, "count": len(rows), "danmaku": rows,
+                    "normal_count": last.get("normal_count"),
+                    "sub_count": last.get("sub_count"),
+                    "spec_count": last.get("spec_count")})
+
+
+def cmd_creator_elec_wallet(c: BiliClient, a) -> dict:
+    """充电钱包：wallet{balance}、bpay_account、brokerage_audit。"""
+    _need_csrf(c)
+    d = _member_data(c, "x/web/elec/balance")
+    return compact({"wallet": compact(d.get("wallet") or {}),
+                    "bpay_account": compact(d.get("bpay_account") or {}),
+                    "brokerage_audit": compact(d.get("brokerage_audit") or {}),
+                    "note": None if d else "该账号暂无充电钱包"})
+
+
+def cmd_creator_elec_plan(c: BiliClient, a) -> dict:
+    """充电计划状态：mid / state / reason。"""
+    _need_csrf(c)
+    d = _member_data(c, "x/web/elec/user")
+    return compact({"mid": d.get("mid"), "state": d.get("state"), "reason": d.get("reason"),
+                    "note": None if d else "该账号未开通充电计划"})
+
+
+def cmd_creator_elec_income_center(c: BiliClient, a) -> dict:
+    """收益中心入口数据（未开通时 data:null）。"""
+    _need_csrf(c)
+    return compact({"income_center": _creator_ok(c, "x/web/elec/income_center")})
+
+
+def cmd_creator_earnings_activity(c: BiliClient, a) -> dict:
+    """收益页活动投放位。"""
+    _need_csrf(c)
+    return compact({"activity": _creator_ok(c, f"{API}/x/earnings/up/index/activity")})
+
+
+def cmd_creator_growup_banner(c: BiliClient, a) -> dict:
+    """激励计划 banner（配合 creator-earnings 的 growup 资格一起看）。"""
+    _need_csrf(c)
+    return compact({"banner": _creator_ok(c, f"{API}/studio/growup/web/banner/list")})
+
+
+def cmd_creator_watermark(c: BiliClient, a) -> dict:
+    """水印设置：state / type / position（只读，要改走 creator-post）。"""
+    _need_csrf(c)
+    d = _member_data(c, "x/web/watermark")
+    return compact({"state": d.get("state"), "type": d.get("type"),
+                    "position": d.get("position"),
+                    "note": None if d else "接口返回空"})
+
+
+def cmd_creator_switch(c: BiliClient, a) -> dict:
+    """账号开关集合 + 头像 face（键很多，默认只给键名与布尔/数字类开关）。"""
+    _need_csrf(c)
+    d = _member_data(c, "x/web/switch")
+    if not d:
+        return {"empty": True, "note": "接口返回空"}
+    return compact({"face": d.get("face"), "keys": sorted(d.keys())[:60],
+                    "switches": {k: v for k, v in d.items()
+                                 if isinstance(v, (bool, int)) and k != "face"}})
+
+
+def cmd_creator_set_info(c: BiliClient, a) -> dict:
+    """设置项：auto_reply / auto_subtitle / download / mcn。"""
+    _need_csrf(c)
+    d = _member_data(c, "x/h5/set/info")
+    return compact({"auto_reply": d.get("auto_reply"), "auto_subtitle": d.get("auto_subtitle"),
+                    "download": d.get("download"), "mcn": d.get("mcn"),
+                    "note": None if d else "接口返回空"})
+
+
+def cmd_creator_protection(c: BiliClient, a) -> dict:
+    """创作保护：hot/state（是否开启）与 audit（审核状态/解冻/加入人数）一次查完。"""
+    _need_csrf(c)
+    state = _member_data(c, "x2/creative/web/creation/protection/hot/state")
+    audit = _member_data(c, "x2/creative/web/creation/protection/audit")
+    return compact({"state": state.get("state"),
+                    "audit_state": audit.get("audit_state"), "unfreeze": audit.get("unfreeze"),
+                    "join_num": audit.get("join_num"),
+                    "note": None if (state or audit) else "接口返回空（可能未开通创作保护）"})
+
+
+def cmd_creator_season_used(c: BiliClient, a) -> dict:
+    """已被占用的合集位（多数账号 data:null）。"""
+    _need_csrf(c)
+    return compact({"used": _creator_ok(c, "x2/creative/web/season/used")})
+
+
+def cmd_creator_home(c: BiliClient, a) -> dict:
+    """创作中心首页/运营位杂项（白名单直连，避免十几个低价值子命令）。"""
+    _need_csrf(c)
+    d = _member_data(c, CREATOR_HOME[a.what])
+    if not d:
+        return {"what": a.what, "empty": True,
+                "note": "该运营位当前为空（运营没投内容或该账号不命中灰度）"}
+    return compact({"what": a.what, "data": d})
+
+
 DEFAULT_DAILY_STORE = os.path.join(os.path.expanduser("~"), ".bilibili-skill", "creator_daily.jsonl")
 
 
@@ -4891,6 +5295,102 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("creator-tag-recommend", "按分区推荐标签（投稿时直接挂）", cmd_creator_tag_recommend)
     sp.add_argument("--tid", type=int, default=122)
+
+    # ---- 创作中心：其余实测只读接口（2026-12-05 全量收录）
+    sp = add("creator-overview-num", "核心数字卡片（play/fan/like… 及 *_last）", cmd_creator_overview_num)
+    sp.add_argument("--period", type=int, default=0)
+    sp.add_argument("--tab", type=int, default=0, help="实测 0/1/2 均可用")
+
+    sp = add("creator-overview-graph", "账号级曲线 tendency/data_tendency/rank", cmd_creator_overview_graph)
+    sp.add_argument("--type", required=True, help="必传：play / dm 实测可用，缺了报 20980")
+    sp.add_argument("--period", type=int, default=0)
+
+    sp = add("creator-index-stat", "累计总数（比 creator-stat 更全）", cmd_creator_index_stat)
+
+    sp = add("creator-elec-graph", "收益 30 天曲线", cmd_creator_elec_graph)
+    sp.add_argument("--period", type=int, default=1)
+    sp.add_argument("--typ", type=int, default=0)
+
+    sp = add("creator-elec-num", "收益数字（all/month/custom_total）", cmd_creator_elec_num)
+    sp.add_argument("--period", type=int, default=1)
+
+    sp = add("creator-overview-compare", "账号 vs 同类创作者中位数", cmd_creator_overview_compare)
+    sp.add_argument("--period", type=int, default=0)
+    sp.add_argument("--type", type=int, default=0)
+
+    sp = add("creator-grey", "灰度开关表（判功能是否对账号开放）", cmd_creator_grey)
+    sp.add_argument("--scope", default="all", choices=("all",) + tuple(GREY_SCOPES),
+                    help="all=全部，或指定 data/account/archive/white/new/web")
+
+    sp = add("creator-data-archive", "单稿数据面板（stat/group/play/area）", cmd_creator_data_archive)
+    sp.add_argument("aid", type=int)
+
+    sp = add("creator-archive-limit", "稿件流量限制状态", cmd_creator_archive_limit)
+    sp.add_argument("target", help="bvid/avid")
+
+    sp = add("creator-archive-view", "v3 稿件视图（含 state/limit 字段）", cmd_creator_archive_view)
+    g = sp.add_mutually_exclusive_group(required=True)
+    g.add_argument("--bvid")
+    g.add_argument("--aid", type=int)
+
+    sp = add("creator-stat-latest", "稿件结算最新快照（多为 null）", cmd_creator_stat_latest)
+
+    sp = add("creator-fans-num", "粉丝数字卡（follow/unfollow/all_fans）", cmd_creator_fans_num)
+    sp.add_argument("--period", type=int, default=0)
+
+    sp = add("creator-fans-graph", "粉丝曲线（type 必传，实测 all_fans）", cmd_creator_fans_graph)
+    sp.add_argument("--type", default="all_fans", help="new_fans 报 5000003")
+    sp.add_argument("--period", type=int, default=0)
+
+    sp = add("creator-fans-summary", "粉丝概况 + 三个榜单", cmd_creator_fans_summary)
+    sp = add("creator-active-trend", "粉丝/非粉丝活跃时段（定发布时间）", cmd_creator_active_trend)
+
+    sp = add("creator-medal", "粉丝勋章：fans/rank/recent/status", cmd_creator_medal)
+    sp.add_argument("--what", default="fans", choices=tuple(MEDAL_PATHS))
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=20)
+
+    sp = add("creator-manage-summary", "稿件列表页统计壳（class/apply_count）", cmd_creator_manage_summary)
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=20)
+    sp.add_argument("--status", default="pubed", help="pubed/not_pubed/is_pubing，可逗号分隔")
+
+    sp = add("creator-archive-filters", "稿件列表筛选项（sort_fields/play_type）", cmd_creator_archive_filters)
+
+    sp = add("creator-drafts", "草稿箱", cmd_creator_drafts)
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=20)
+    add_all(sp, pages=20, items=500)
+
+    sp = add("creator-appeals", "申诉列表（无申诉为 null）", cmd_creator_appeals)
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=20)
+
+    sp = add("creator-subtitle-videos", "字幕管理用：可挂字幕的分P", cmd_creator_subtitle_videos)
+    sp.add_argument("--aid", type=int, required=True)
+
+    sp = add("creator-adorders", "商单列表", cmd_creator_adorders)
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=20)
+
+    sp = add("creator-dm-manage", "弹幕管理（带正文 msg 与分类计数）", cmd_creator_dm_manage)
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--ps", type=int, default=20)
+    add_all(sp, pages=50, items=5000)
+
+    sp = add("creator-elec-wallet", "充电钱包（balance/bpay）", cmd_creator_elec_wallet)
+    sp = add("creator-elec-plan", "充电计划状态", cmd_creator_elec_plan)
+    sp = add("creator-elec-income-center", "收益中心入口（多为 null）", cmd_creator_elec_income_center)
+    sp = add("creator-earnings-activity", "收益页活动投放位", cmd_creator_earnings_activity)
+    sp = add("creator-growup-banner", "激励计划 banner", cmd_creator_growup_banner)
+    sp = add("creator-watermark", "水印设置（只读）", cmd_creator_watermark)
+    sp = add("creator-switch", "账号开关集合 + 头像", cmd_creator_switch)
+    sp = add("creator-set-info", "设置项（自动回复/字幕/下载/mcn）", cmd_creator_set_info)
+    sp = add("creator-protection", "创作保护状态", cmd_creator_protection)
+    sp = add("creator-season-used", "已被占用的合集位（多为 null）", cmd_creator_season_used)
+
+    sp = add("creator-home", "首页/运营位杂项（白名单直连）", cmd_creator_home)
+    sp.add_argument("--what", default="tool", choices=tuple(CREATOR_HOME))
 
     sp = add("creator-survey", "稿件操作来源占比（点赞/投币/收藏…）", cmd_creator_survey)
     sp.add_argument("--type", type=int, default=1)

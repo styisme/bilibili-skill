@@ -314,7 +314,7 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" comments BV1xx411c7mD --save commen
 
 ## 创作中心
 
-`member.bilibili.com` / `api.bilibili.com/studio` 下的接口，全部要 Cookie；写操作（创建/编辑/删除/上传）还必须带 `bili_jct` 作为 csrf。共 46 个命令：33 个只读、13 个写。
+`member.bilibili.com` / `api.bilibili.com/studio` 下的接口，全部要 Cookie；写操作（创建/编辑/删除/上传）还必须带 `bili_jct` 作为 csrf。共 80 个命令：67 个只读、13 个写。
 
 **写操作统一是 dry-run**：不带 `--yes` 只打印将要发送的 method/url/params，不发请求；确认参数无误后加 `--yes` 才真的发。写操作不可撤销，`creator-season-del`/`creator-del-dynamic`/`creator-del-article` 删了就没了，只有用户明确确认才带 `--yes`。
 
@@ -364,6 +364,16 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-earnings --with-conf
 
 # 按分区推荐标签（投稿用）
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-tag-recommend --tid 122
+
+# 其余只读接口（2026-12-05 全量收录，全部只查不改）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-overview-num --tab 0      # 核心数字卡片 + 环比
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-overview-graph --type play # 账号级曲线
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-grey                       # 功能对账号是否开放
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-archive-limit BV1xx411c7mD # 是否被限流
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-drafts --all               # 草稿箱
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-dm-manage --all            # 弹幕正文 + 分类计数
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-elec-wallet                # 充电钱包
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-home --what tool           # 首页运营位
 
 # 稿件列表（审核状态）/ 单稿基础信息
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-archives --pn 1 --ps 50 --all
@@ -531,6 +541,40 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `creator-dm-recent` | 近期弹幕（带视频内时间点） | `--pn` `--ps` `--all` |
 | `creator-earnings` | 收益总览（首页/结算/提现/权益/激励资格） | `--period` `--with-conf` |
 | `creator-tag-recommend` | 按分区推荐标签 | `--tid` |
+| `creator-overview-num` | 核心数字卡片 + 各自环比 | `--period` `--tab` |
+| `creator-overview-graph` | 账号级曲线 tendency/rank | `--type`（必传） `--period` |
+| `creator-overview-compare` | 账号 vs 同类创作者中位数 | `--period` `--type` |
+| `creator-index-stat` | 累计总数（比 creator-stat 全） | — |
+| `creator-elec-graph` | 收益 30 天曲线 | `--period` `--typ` |
+| `creator-elec-num` | 收益数字 | `--period` |
+| `creator-grey` | 灰度开关表（功能是否对账号开放） | `--scope` |
+| `creator-data-archive <aid>` | 单稿数据面板（stat/group/play/area） | — |
+| `creator-archive-limit <id>` | 稿件流量限制状态 | — |
+| `creator-archive-view` | v3 稿件视图（含 state/limit） | `--bvid` / `--aid` |
+| `creator-stat-latest` | 稿件结算最新快照（多为 null） | — |
+| `creator-fans-num` | 粉丝数字卡 | `--period` |
+| `creator-fans-graph` | 粉丝曲线 | `--type`（默认 all_fans） `--period` |
+| `creator-fans-summary` | 粉丝概况 + 三个榜单 | — |
+| `creator-active-trend` | 粉丝/非粉丝活跃时段 | — |
+| `creator-medal` | 粉丝勋章：粉丝榜/排行/涨粉/资格 | `--what` `--pn` `--ps` |
+| `creator-manage-summary` | 稿件列表页统计壳 | `--pn` `--ps` `--status` |
+| `creator-archive-filters` | 稿件列表筛选项 | — |
+| `creator-drafts` | 草稿箱（正文只给长度） | `--pn` `--ps` `--all` |
+| `creator-appeals` | 申诉列表 | `--pn` `--ps` |
+| `creator-subtitle-videos` | 可挂字幕的分P | `--aid` |
+| `creator-adorders` | 商单列表 | `--pn` `--ps` |
+| `creator-dm-manage` | 弹幕管理（带正文与分类计数） | `--pn` `--ps` `--all` |
+| `creator-elec-wallet` | 充电钱包 | — |
+| `creator-elec-plan` | 充电计划状态 | — |
+| `creator-elec-income-center` | 收益中心入口（多为 null） | — |
+| `creator-earnings-activity` | 收益页活动位 | — |
+| `creator-growup-banner` | 激励计划 banner | — |
+| `creator-watermark` | 水印设置（只读） | — |
+| `creator-switch` | 账号开关集合 + 头像 | — |
+| `creator-set-info` | 设置项（自动回复/字幕/下载/mcn） | — |
+| `creator-protection` | 创作保护状态 | — |
+| `creator-season-used` | 已占用合集位（多为 null） | — |
+| `creator-home` | 首页/运营位杂项（白名单直连） | `--what` |
 | `creator-playsource` | 播放来源占比（当前返回空） | — |
 | `creator-dist` | 观众地域/性别/年龄/平台 | — |
 | `creator-survey` | 昨日单稿增量（survey） | `--type 1-8` |

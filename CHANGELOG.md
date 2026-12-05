@@ -5,6 +5,29 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.10.0] - 2026-12-05
+
+把 2026-12-05 探测记录里**所有 code=0 的创作中心只读接口**全部收录成命令，命令总数 128 → 162，创作中心 46 → 80（67 只读 / 13 写）。
+
+说明：本轮只做代码收录与离线测试，**没有对 B 站发起任何验证请求**；字段口径全部沿用探测记录，未逐条复核。
+
+### Added
+
+- **数据中心**：`creator-overview-num`（核心数字卡 + 环比）、`creator-overview-graph`（账号曲线，`type` 必传）、`creator-overview-compare`（账号 vs 同类中位数）、`creator-index-stat`（累计总数）、`creator-elec-graph` / `creator-elec-num`（收益曲线与数字）、`creator-grey`（6 张灰度表一次查，判功能是否对账号开放）。
+- **稿件**：`creator-data-archive`（单稿 stat/group/play/area）、`creator-archive-limit`（限流状态）、`creator-archive-view`（v3 视图，含 state/limit）、`creator-stat-latest`（结算快照）。
+- **粉丝**：`creator-fans-num`、`creator-fans-graph`（`type=all_fans`）、`creator-fans-summary`（概况 + 三榜单）、`creator-active-trend`（活跃时段）、`creator-medal`（勋章四件套，510002 按权限处理不抛错）。
+- **内容管理**：`creator-manage-summary`（稿件统计壳）、`creator-archive-filters`、`creator-drafts`（草稿箱，正文只给长度）、`creator-appeals`、`creator-subtitle-videos`、`creator-adorders`（商单）。
+- **互动**：`creator-dm-manage`（member 域弹幕管理，带正文 `msg` 与正常/智能/特殊计数）。
+- **收益/充电**：`creator-elec-wallet`、`creator-elec-plan`、`creator-elec-income-center`、`creator-earnings-activity`、`creator-growup-banner`。
+- **设置与运营位**：`creator-watermark`、`creator-switch`、`creator-set-info`、`creator-protection`、`creator-season-used`、`creator-home`（白名单直连 13 个低价值运营位，不再拆成 13 个子命令）。
+
+### Changed
+
+- 空数据统一成 `empty: true` + 原因说明（新号 `data:null` 不当作故障）。
+- `creator-medal` 的 `510002`、`creator-archive-limit` 的空记录都按「权限/无记录」正常返回，不抛异常。
+- 新增 6 个离线用例（灰度全量路由、首页白名单、510002 容错、草稿正文不外泄、弹幕正文保留、v3 视图参数），测试 88 → 94；子命令计数断言 128 → 162。
+- `references/creator.md` 增补「其余实测只读接口」表；`SKILL.md` 命令表与示例同步。
+
 ## [0.9.0] - 2026-12-05
 
 按创作中心 87 个路径的实测回放结果，补齐「稿件诊断」能力链，命令总数 118 → 128，创作中心只读 23 → 33。

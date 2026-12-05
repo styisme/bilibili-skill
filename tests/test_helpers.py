@@ -252,7 +252,7 @@ class CliSurfaceTest(unittest.TestCase):
     def test_subcommand_count(self):
         parser = bili.build_parser()
         # argparse 私有结构，只在测试里摸一次；数量变了说明命令表被误改
-        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 128)
+        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 162)
 
 
 class RelationHistoryTest(unittest.TestCase):
@@ -669,3 +669,74 @@ class CreatorDiagnoseTest(unittest.TestCase):
         self.assertEqual(out["count"], 2)
         self.assertEqual(out["tags"][0]["tag"], "罗小黑")
         self.assertEqual(c.calls[0][1], {"typeid": 122})
+
+
+class CreatorFullCatalogTest(unittest.TestCase):
+    """2026-12-05 全量收录的创作中心接口：只测路由与空数据容错，不联网。"""
+
+    class FakeClient:
+        csrf = "jct"
+        s = SimpleNamespace(
+            cookies=SimpleNamespace(get=lambda *a, **k: "sess"),
+            headers={"Referer": "https://www.bilibili.com/", "Origin": "https://www.bilibili.com"},
+        )
+
+        def __init__(self, routes=None, fail=None):
+            self.routes = routes or {}
+            self.fail = fail or {}
+            self.calls = []
+
+        def get_json(self, url, params=None, **kw):
+            params = dict(params or {})
+            self.calls.append((url, params))
+            for frag, (code, msg) in self.fail.items():
+                if frag in url:
+                    raise bili.BiliError(code, msg)
+            for frag, payload in self.routes.items():
+                if frag in url:
+                    return {"code": 0, "data": payload(params) if callable(payload) else payload}
+            return {"code": 0, "data": {}}
+
+        def view(self, value):
+            return {"bvid": "BV1xx411c7mD", "aid": 117698008908626}
+
+    def test_grey_scope_all_hits_every_path(self):
+        c = self.FakeClient(routes={"data/v2/grey": {"all": 1}, "archive_diagnose/grey": {"grey": 3}})
+        out = bili.cmd_creator_grey(c, bili.build_parser().parse_args(["creator-grey"]))
+        self.assertEqual(len(c.calls), len(bili.GREY_SCOPES))
+        self.assertEqual(set(out["scopes"]), {"data", "archive"})
+
+    def test_home_whitelist_maps_name_to_path(self):
+        c = self.FakeClient(routes={"index/tool": {"list": [1, 2]}})
+        out = bili.cmd_creator_home(c, bili.build_parser().parse_args(["creator-home", "--what", "tool"]))
+        self.assertEqual(out["data"], {"list": [1, 2]})
+        self.assertIn("/x/web/index/tool", c.calls[0][0])
+
+    def test_medal_510002_is_reported_not_raised(self):
+        c = self.FakeClient(fail={"medal/status": (510002, "up主没有勋章资格")})
+        out = bili.cmd_creator_medal(c, bili.build_parser().parse_args(
+            ["creator-medal", "--what", "status"]))
+        self.assertEqual(out["code"], 510002)
+        self.assertIn("权限", out["note"])
+
+    def test_drafts_give_body_length_not_body(self):
+        c = self.FakeClient(routes={"draft/list": {"list": [
+            {"id": 1, "mid": 2, "cid": 3, "title": "草稿", "body": "很长的正文", "mtime": 0}]}})
+        out = bili.cmd_creator_drafts(c, bili.build_parser().parse_args(["creator-drafts"]))
+        self.assertEqual(out["drafts"][0]["body_len"], 5)
+        self.assertNotIn("body", out["drafts"][0])
+
+    def test_dm_manage_keeps_message_text(self):
+        c = self.FakeClient(routes={"danmu/recent": {
+            "list": [{"id_str": "a", "aid": 1, "msg": "前方高能", "type": 1}],
+            "total_items": 1, "normal_count": 1, "sub_count": 0, "spec_count": 0}})
+        out = bili.cmd_creator_dm_manage(c, bili.build_parser().parse_args(["creator-dm-manage"]))
+        self.assertEqual(out["danmaku"][0]["msg"], "前方高能")
+        self.assertEqual(out["normal_count"], 1)
+
+    def test_archive_view_requires_one_of_bvid_aid(self):
+        c = self.FakeClient(routes={"v3/archive/view": {"bvid": "BV1", "aid": 1, "state": 0}})
+        p = bili.build_parser()
+        out = bili.cmd_creator_archive_view(c, p.parse_args(["creator-archive-view", "--aid", "1"]))
+        self.assertEqual(out["state"], 0)
+        self.assertEqual(c.calls[0][1], {"aid": 1})

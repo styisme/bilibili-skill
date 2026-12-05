@@ -5,6 +5,20 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.10.2] - 2026-12-05
+
+在主力号（UID 1400363141，38 支稿 / 233 粉）对 v0.10.0 的新命令做真实回放（44 个只读用例）时修掉的问题。命令数不变（162），测试 96 → 101。
+
+### Fixed
+
+- **全局参数被静默丢弃（影响所有命令）**：`--cookie-file` / `--pretty` / `--raw` / `-v` / `--no-cache` / `--ua` / `--referer` / `--timeout` / `--delay` 写在子命令**前面**时会被子解析器的默认值覆盖，`bili.py --cookie-file X creator-stat` 报 `-101 需要登录` 且看不出原因；老版本只是因为默认路径存在 cookie 才“看起来正常”。现在 `main()` 先扫一遍子命令前的 argv，解析后回填（`_leading_globals()`），两种写法等价。
+- `creator-drafts`：`x/vupre/web/draft/list` 的 `data` 实测有时直接是 list（不是 `{list:[...]}`），原实现 `.get("list")` 报 `AttributeError`；两种形态都兼容。
+- `creator-subtitle-videos`：注册成 `--aid` 必填，与其他命令的位置参数风格不一致；现在位置参数与 `--aid` 二选一，缺参时报明确错误而不是 argparse usage。
+
+### Added
+
+- 回归用例 5 个：前置全局参数被救回、子命令之后的同名参数不被误当全局、`creator-drafts` 裸数组形态、`creator-subtitle-videos` 位置 aid / 缺 aid。
+
 ## [0.10.1] - 2026-12-05
 
 用旧号（Lv4 / 36 粉 / 1 支稿）对 v0.10.0 的全部只读创作中心命令做真实回放（82 个用例，含 13 个 `creator-home` 变体），修掉实测暴露的兼容性问题。命令数不变（162），测试 94 → 96。

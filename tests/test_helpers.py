@@ -758,3 +758,51 @@ class CreatorFullCatalogTest(unittest.TestCase):
         out = bili.cmd_creator_archive_view(c, p.parse_args(["creator-archive-view", "--aid", "1"]))
         self.assertEqual(out["state"], 0)
         self.assertEqual(c.calls[0][1], {"aid": 1})
+
+    def test_leading_globals_are_rescued_before_subcommand(self):
+        """写在子命令前的全局参数会被子解析器的默认值覆盖，main 必须补回来。"""
+        argv = ["--cookie-file", "/tmp/x.txt", "--pretty", "--raw", "creator-drafts"]
+        p = bili.build_parser()
+        args = p.parse_args(argv)
+        # 先确认坑真实存在：子解析器把前置值覆盖成了默认值
+        self.assertIsNone(args.cookie_file)
+        self.assertFalse(args.pretty)
+        leading = bili._leading_globals(argv)
+        self.assertEqual(leading["cookie_file"], "/tmp/x.txt")
+        self.assertTrue(leading["pretty"])
+        self.assertTrue(leading["raw"])
+        # main 里的补救逻辑：逐项回填，且按原类型转换
+        for k, v in leading.items():
+            cur = getattr(args, k, None)
+            setattr(args, k, True if isinstance(cur, bool) else v)
+        self.assertEqual(args.cookie_file, "/tmp/x.txt")
+        self.assertTrue(args.pretty)
+
+    def test_leading_globals_stops_at_subcommand(self):
+        """子命令之后的同名参数不该被当作前置值，否则会把后面的值当成全局配置。"""
+        leading = bili._leading_globals(["creator-drafts", "--ps", "5", "--pretty"])
+        self.assertEqual(leading, {})
+
+    def test_drafts_tolerates_list_shaped_data(self):
+        """实测 x/vupre/web/draft/list 的 data 有时直接是 list，不能只按 dict 读。"""
+        c = self.FakeClient(routes={"draft/list": [
+            {"id": 1, "mid": 2, "cid": 3, "title": "草稿", "body": "正文", "mtime": 0}]})
+        out = bili.cmd_creator_drafts(c, bili.build_parser().parse_args(["creator-drafts"]))
+        self.assertEqual(out["count"], 1)
+        self.assertEqual(out["drafts"][0]["title"], "草稿")
+
+    def test_subtitle_videos_accepts_positional_aid(self):
+        c = self.FakeClient(routes={"audio/simple": {
+            "simple_arc_videos": [{"archive": {"aid": 1}, "videos": [{"cid": 9, "index": 1, "title": "P1"}]}],
+            "page": {"pn": 1, "ps": 1, "count": 1}}})
+        p = bili.build_parser()
+        out = bili.cmd_creator_subtitle_videos(c, p.parse_args(["creator-subtitle-videos", "1"]))
+        self.assertEqual(out["aid"], 1)
+        self.assertEqual(out["videos"][0]["cid"], 9)
+        self.assertEqual(c.calls[0][1], {"aid": 1})
+
+    def test_subtitle_videos_requires_aid_any_way(self):
+        c = self.FakeClient()
+        a = bili.build_parser().parse_args(["creator-subtitle-videos"])
+        with self.assertRaises(bili.BiliError):
+            bili.cmd_creator_subtitle_videos(c, a)

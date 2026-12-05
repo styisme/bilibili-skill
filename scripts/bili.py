@@ -53,7 +53,7 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.10.1"
+VERSION = "0.10.2"
 
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
@@ -3142,7 +3142,8 @@ def cmd_creator_drafts(c: BiliClient, a) -> dict:
     while True:
         d = _member_data(c, "x/vupre/web/draft/list", {"pn": pn, "ps": a.ps})
         pages += 1
-        batch = d.get("list") or []
+        # 实测该接口的 data 有时是 list、有时是 {"list": [...]}，两种都认
+        batch = (d.get("list") if isinstance(d, dict) else d) or []
         for it in batch:
             rows.append(compact({"id": it.get("id"), "mid": it.get("mid"), "cid": it.get("cid"),
                                  "title": it.get("title"), "cover": it.get("cover"),
@@ -3168,10 +3169,13 @@ def cmd_creator_appeals(c: BiliClient, a) -> dict:
 def cmd_creator_subtitle_videos(c: BiliClient, a) -> dict:
     """字幕管理用：某稿件下可挂字幕的分P 列表。"""
     _need_csrf(c)
-    d = _member_data(c, "x/web/archive/audio/simple", {"aid": a.aid})
+    aid = a.aid or getattr(a, "aid_opt", None)
+    if not aid:
+        raise BiliError(-400, "creator-subtitle-videos 需要 aid：位置参数或 --aid 二选一")
+    d = _member_data(c, "x/web/archive/audio/simple", {"aid": aid})
     first = (d.get("simple_arc_videos") or [{}])[0] or {}
     vids = first.get("videos") or []
-    return compact({"aid": a.aid, "count": len(vids),
+    return compact({"aid": aid, "count": len(vids),
                     "videos": [compact({"cid": v.get("cid"), "index": v.get("index"),
                                         "title": v.get("title")}) for v in vids],
                     "page": compact(d.get("page") or {}),
@@ -5386,7 +5390,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--ps", type=int, default=20)
 
     sp = add("creator-subtitle-videos", "字幕管理用：可挂字幕的分P", cmd_creator_subtitle_videos)
-    sp.add_argument("--aid", type=int, required=True)
+    sp.add_argument("aid", nargs="?", type=int, help="稿件 aid（也可用 --aid）")
+    sp.add_argument("--aid", dest="aid_opt", type=int, help="与位置参数二选一")
 
     sp = add("creator-adorders", "商单列表", cmd_creator_adorders)
     sp.add_argument("--pn", type=int, default=1)
@@ -5612,8 +5617,56 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+_LEADING_FLAGS = {"--pretty": "pretty", "--raw": "raw", "-v": "verbose",
+                  "--verbose": "verbose", "--no-cache": "no_cache"}
+_LEADING_VALUES = {"--cookie": "cookie", "--cookie-file": "cookie_file", "--ua": "ua",
+                   "--referer": "referer", "--timeout": "timeout", "--delay": "delay"}
+
+
+def _leading_globals(argv) -> dict:
+    """收集写在子命令**前面**的全局参数。
+
+    argparse 的 parents 机制有个坑：子命令解析器也带同一批全局参数，
+    它没被传值时会把默认值写回 namespace，**覆盖掉**子命令前已经解析好的值。
+    表现是 `bili.py --cookie-file X creator-stat` 静默失效、报「未登录」，
+    而 `bili.py creator-stat --cookie-file X` 正常。这里把前置值捞回来补上。
+    """
+    out, i = {}, 0
+    while i < len(argv):
+        t = str(argv[i])
+        if t in _LEADING_FLAGS:
+            out[_LEADING_FLAGS[t]] = True
+            i += 1
+            continue
+        if "=" in t and t.split("=", 1)[0] in _LEADING_VALUES:
+            k, _, v = t.partition("=")
+            out[_LEADING_VALUES[k]] = v
+            i += 1
+            continue
+        if t in _LEADING_VALUES and i + 1 < len(argv):
+            out[_LEADING_VALUES[t]] = str(argv[i + 1])
+            i += 2
+            continue
+        if t.startswith("-"):
+            i += 1
+            continue
+        break  # 遇到子命令名即停
+    return out
+
+
 def main(argv=None) -> int:
-    args = build_parser().parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    args = build_parser().parse_args(raw_argv)
+    for key, val in _leading_globals(raw_argv).items():
+        cur = getattr(args, key, None)
+        if isinstance(cur, bool) or val is True:
+            setattr(args, key, True)
+        elif isinstance(cur, int):
+            setattr(args, key, int(val))
+        elif isinstance(cur, float):
+            setattr(args, key, float(val))
+        else:
+            setattr(args, key, val)
     if getattr(args, "id", None) is None and args.cmd == "danmaku" and not args.cid:
         raise SystemExit("danmaku 需要 bvid/avid 或 --cid")
     client = BiliClient(cookie=args.cookie, ua=args.ua, referer=args.referer,

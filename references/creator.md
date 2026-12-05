@@ -41,7 +41,7 @@
 
 | 命令 | 接口 | 参数 | 返回要点 |
 |---|---|---|---|
-| `creator-retention` | `x/web/data/v2/archive/analyze/graph` | **`cid`**（不认 bvid/aid） | `viewer_quit[{duration_key,num}]` 逐点退出、`peer_viewer_quit[]` 同分区基准、`quit_info{avg_play_progress,full_play_ratio,full_play_ratio_avg,full_play_ratio_medium,pass_peer,pass_star}`、`dm/peer_dm`、`duration_info` |
+| `creator-retention` | `x/web/data/v2/archive/analyze/graph` | **`cid`**（不认 bvid/aid） | `viewer_quit[{duration_key,num}]`（脚本输出为 `value`；实测 `num` 更像“该时点剩余观看人数”，不是退出人数，同区基准超出片长会变负）、`peer_viewer_quit[]` 同分区基准、`quit_info{avg_play_progress,full_play_ratio,full_play_ratio_avg,full_play_ratio_medium,pass_peer,pass_star}`、`dm/peer_dm`、`duration_info` |
 | `creator-play-analyze` | `x/web/data/archive_diagnose/play_analyze` | `bvid` | `viewer_assistant{play_fan_rate,play_viewer_rate,play}`、`arc_audience{play_viewer_rate,play_viewer_pass_rate,tip}`、`guest_interact{interact_rate,interact_rate_med,interact_pass_rate}`、`improve_idea{fans_tags_all,viewer_tags_all,*_ratio_*}`——就是页面上封标点击率/3 秒跳出/互动率/播转粉四张星级卡 |
 | `creator-archive-index` | `x/web/data/archive/index` | `pn`、`ps`（**上限 20**）、`scene=archive_compare`、`order` | `list[]{bvid,title,cover,duration,stat.full_play_ratio,real_stat}` + `pager`；一次拿全部稿的完播率 |
 | `creator-trans-fans` | `x/web/data/archive_diagnose/trans_fans_analyze` | `bvid` | `play_trans_fan{tip,is_well,viewer_play_cnt,total_new_attention_cnt,total_play_trans_fan_rate}` |
@@ -50,7 +50,7 @@
 | `creator-reply-all` | `api/x/v2/reply/up/fulllist` | `order=1`、`pn`、`ps`、`type=1`、`oid`=aid | `list[]{rpid,oid,root,parent,dialog,count,rcount,state,fansgrade}` + `page{num,size,total}`；一次拉完一支稿的评论 |
 | `creator-dm-recent` | `api/x/v2/dm/recent` | `pn`、`ps` | `result[]{id_str,aid,bvid,oid,mid_hash,progress,state}` + `page`；`progress` 是视频内秒数 |
 | `creator-earnings` | `x/earnings/up/index/income`、`/judge_front`、`/withdraw`、`/equity/info`、`x/earnings/show_conf`、`studio/growup/web/up/status` | `period`、`s_locale=zh_CN` | 收益首页 `date{datex,today,thirty_days_ago,…}`、结算预估、提现、权益列表、激励资格 `status[]{account_state,may_apply,forbid_type}`；任一段失败只记 `errors[]` 不中断 |
-| `creator-tag-recommend` | `x/vupre/web/tag/recommend` | `typeid` | `list[10]{tag,checked,request_id}` |
+| `creator-tag-recommend` | `x/vupre/web/tag/recommend` | `typeid` | **`data` 直接是数组** `[{tag,checked,request_id}]`（不是 `{list:[...]}`，两种都兼容） |
 
 实测口径（同一 Lv4 账号、38 支稿；探测细节见 `docs/creator-endpoints-probe-2026-12-05.md`）：
 
@@ -87,7 +87,7 @@
 | `creator-drafts` | `x/vupre/web/draft/list` | `pn`、`ps` | `list[]{id,mid,cid,title,cover,body,mtime,duration}`；脚本只给 `body_len` |
 | `creator-appeals` | `x/web/appeal/v2/list` | `pn`、`ps` | 无申诉时 `data:null` |
 | `creator-subtitle-videos` | `x/web/archive/audio/simple` | `aid` | `simple_arc_videos[]{archive,videos}`、`page` |
-| `creator-adorders` | `x/vupre/web/archive/adorder/list` | `pn`、`ps` | `satisfy_status`、`official_declare` |
+| `creator-adorders` | `x/vupre/web/archive/adorder/list` | `pn`、`ps` | `satisfy_status` 实测是 **int**（如 1），`official_declare` 是对象；两者都可能缺 |
 | `creator-dm-manage` | `x/web/danmu/recent` | `pn`、`ps` | `list[]{id_str,aid,bvid,type,oid,msg}`、`total_items`、`normal/sub/spec_count`——带正文，是 `dm/recent` 的 member 镜像 |
 | `creator-elec-wallet` | `x/web/elec/balance` | — | `wallet{balance}`、`bpay_account`、`brokerage_audit` |
 | `creator-elec-plan` | `x/web/elec/user` | — | `mid/state/reason` |
@@ -193,3 +193,21 @@ Lv4 旧号（36 粉，0 合集，1 个稿件）：`season/add` **同样 20082**�
 | `x2/creative/web/season/used` | `data: null` | 空 |
 | `x/web/medal/status` | `510002` | up 主没有勋章资格，权限问题 |
 | `studio/growup/web/up/status` | `may_apply=False` | 激励计划不满足准入，同样是权限
+
+## 旧号完整实测（2026-12-05，第二轮）
+
+用 Lv4、36 粉、1 支稿的旧号（稿件 `BV13LSTBFEfD` / cid `34383399136`，84 秒）跑 82 个只读用例，13 个 `creator-home` 变体全测，不碰写接口：
+
+- **74 OK / 3 EMPTY / 3 API_ERR / 2 FAIL**。
+- EMPTY：`creator-home --what full/notify/coupon`（账号无对应数据）。
+- API_ERR：`creator-season-aid`（稿件不在合集，`-404` 符合预期）、`creator-home --what ai-report/c-public`（恒 `-400`，这两条运营位需要额外参数，`creator-home` 已加 `--param k=v` 透传）。
+- FAIL：`creator-rating-history`（接口 404 已下线）、`creator-topic-types`（`20003` 数据服务异常）。
+- `creator-compare` 上一轮的 504 是瞬时超时，本轮正常。
+
+本轮修掉 3 个真实问题：
+
+1. `creator-tag-recommend`：`data` 是数组时按 dict 取 `.list` 会崩，已兼容两种形态。
+2. `creator-adorders`：`satisfy_status` 是 int 时被丢给 `compact()` 会崩，已按类型分流。
+3. `creator-archive-index`：列表统计里点赞字段实际叫 `likes` 而不是 `like`，导致点赞一直为空，已兼容 `likes`。
+
+另外两处输出可读性调整：`creator-retention` 的 `num` 改名 `value` 并加语义提示（避免被当“退出人数”）；`creator-fans-portrayal` 的 `fans_activity` 拍平成 `{hour,total_inc}`。

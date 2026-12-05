@@ -53,7 +53,7 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.10.0"
+VERSION = "0.10.1"
 
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
@@ -2617,13 +2617,18 @@ def _pct(v):
 
 
 def _quit_series(rows) -> list:
-    """把 [{duration_key,num}] 的留存点转成「第几秒 + 可读时间 + 人数」。"""
+    """把 [{duration_key,num}] 的留存点转成「第几秒 + 可读时间 + 接口原值」。
+
+    注意：实测 num 随片长递减（84s 稿件 10s→7751、84s→6），更像「该时点仍在看的人数」
+    而不是「退出人数」；同分区基准超出片长后还会出现负值。所以这里不做语义改名，
+    统一叫 value，提示调用方按曲线看趋势、别当绝对值统计。
+    """
     out = []
     for it in rows or []:
         if not isinstance(it, dict):
             continue
         sec = it.get("duration_key")
-        out.append(compact({"sec": sec, "time": dur_str(sec), "num": it.get("num")}))
+        out.append(compact({"sec": sec, "time": dur_str(sec), "value": it.get("num")}))
     return out
 
 
@@ -2669,7 +2674,8 @@ def cmd_creator_retention(c: BiliClient, a) -> dict:
         "peer_viewer_quit": _quit_series(d.get("peer_viewer_quit")),
         "danmaku": compact({"dm": d.get("dm"), "peer_dm": d.get("peer_dm")}),
         "duration_info": compact(d.get("duration_info") or {}),
-        "note": "viewer_quit 是逐点退出人数，peer_viewer_quit 是同分区基准；full_play_ratio 已换算成百分比",
+        "note": ("viewer_quit/peer_viewer_quit 的 value 是接口原值：实测随片长递减、更像剩余观看人数，"
+                 "同区基准超出原片长会出现负值，只看曲线形状不要当绝对人数；full_play_ratio 已换算成百分比"),
     })
 
 
@@ -2709,7 +2715,8 @@ def cmd_creator_archive_index(c: BiliClient, a) -> dict:
             rows.append(compact({
                 "bvid": it.get("bvid"), "title": it.get("title"),
                 "duration": it.get("duration"), "duration_str": dur_str(it.get("duration")),
-                "play": st.get("play"), "like": st.get("like"), "coin": st.get("coin"),
+                "play": st.get("play"), "like": st.get("like") or st.get("likes"),
+                "fans": st.get("fans"), "coin": st.get("coin"),
                 "favorite": st.get("fav"), "reply": st.get("reply"), "danmaku": st.get("dm"),
                 "full_play_ratio": st.get("full_play_ratio"),
                 "full_play_ratio_pct": _pct(st.get("full_play_ratio")),
@@ -2776,7 +2783,9 @@ def cmd_creator_fans_portrayal(c: BiliClient, a) -> dict:
         "period": a.period,
         "age": compact(p.get("fans_age") or {}),
         "gender": compact(p.get("fans_gender") or {}),
-        "activity_24h": [{"hour": i, "value": v} for i, v in enumerate(act)],
+        "activity_24h": [{"hour": i,
+                          "total_inc": (v.get("total_inc") if isinstance(v, dict) else v)}
+                         for i, v in enumerate(act)],
         "source": compact(s or {}),
         "note": "fans_age 的 age_one~four 是四个年龄段；activity_24h 按 0-23 点排列，可用来定发布时间",
     })
@@ -2887,8 +2896,9 @@ def cmd_creator_earnings(c: BiliClient, a) -> dict:
 def cmd_creator_tag_recommend(c: BiliClient, a) -> dict:
     """按分区推荐标签（投稿时可直接挂，比手打更贴分区）。"""
     _need_csrf(c)
-    d = _member_data(c, "x/vupre/web/tag/recommend", {"typeid": a.tid})
-    tags = d.get("list") or []
+    raw = _member_data(c, "x/vupre/web/tag/recommend", {"typeid": a.tid})
+    # 实测该接口 data 直接是数组（不是 {list: [...]}），两种形态都兼容
+    tags = (raw.get("list") if isinstance(raw, dict) else raw) or []
     return compact({"typeid": a.tid, "count": len(tags),
                     "tags": [compact({"tag": t.get("tag"), "checked": t.get("checked")})
                              for t in tags]})
@@ -3172,9 +3182,13 @@ def cmd_creator_adorders(c: BiliClient, a) -> dict:
     """商单列表：satisfy_status、official_declare。"""
     _need_csrf(c)
     d = _member_data(c, "x/vupre/web/archive/adorder/list", {"pn": a.pn, "ps": a.ps})
+    def pick(v):
+        # 实测这两个字段可能是 int 状态码而不是对象，别直接丢给 compact
+        return compact(v) if isinstance(v, dict) else v
+
     return compact({"list": d.get("list"),
-                    "satisfy_status": compact(d.get("satisfy_status") or {}),
-                    "official_declare": compact(d.get("official_declare") or {}),
+                    "satisfy_status": pick(d.get("satisfy_status")),
+                    "official_declare": pick(d.get("official_declare")),
                     "note": None if d else "该账号没有商单"})
 
 
@@ -3291,7 +3305,12 @@ def cmd_creator_season_used(c: BiliClient, a) -> dict:
 def cmd_creator_home(c: BiliClient, a) -> dict:
     """创作中心首页/运营位杂项（白名单直连，避免十几个低价值子命令）。"""
     _need_csrf(c)
-    d = _member_data(c, CREATOR_HOME[a.what])
+    params = {}
+    for kv in getattr(a, "param", None) or []:
+        k, _, v = kv.partition("=")
+        if k:
+            params[k] = v
+    d = _member_data(c, CREATOR_HOME[a.what], params or None)
     if not d:
         return {"what": a.what, "empty": True,
                 "note": "该运营位当前为空（运营没投内容或该账号不命中灰度）"}
@@ -5391,6 +5410,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("creator-home", "首页/运营位杂项（白名单直连）", cmd_creator_home)
     sp.add_argument("--what", default="tool", choices=tuple(CREATOR_HOME))
+    sp.add_argument("--param", action="append", help="额外查询参数 k=v，可重复（部分运营位需要）")
 
     sp = add("creator-survey", "稿件操作来源占比（点赞/投币/收藏…）", cmd_creator_survey)
     sp.add_argument("--type", type=int, default=1)

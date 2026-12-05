@@ -342,7 +342,7 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" video-stats BV1xx411c7mD BV1yy411c7
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-compare BV1xx411c7mD --size 5
 
 # 稿件诊断链：为什么这支涨/不涨（留存 → 播放分析 → 转粉）
-python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-retention BV1xx411c7mD        # 逐点退出 + 同分区基准 + 完播率
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-retention BV1xx411c7mD        # 逐点留存曲线 + 同分区基准 + 完播率
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-retention --cid 44015812851   # 已知 cid 时直连（更省一次请求）
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-play-analyze BV1xx411c7mD     # 封标点击率/3秒跳出/互动率/播转粉
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-trans-fans BV1xx411c7mD       # 这支稿带来多少新粉
@@ -531,7 +531,7 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `creator-article-trend` | 30 天专栏增量趋势 | `--type 1-8` |
 | `creator-article-stat` | 专栏整体数据 | — |
 | `creator-compare <id>` | 单稿诊断对比 | `--t` `--size` |
-| `creator-retention [id]` | 逐点留存曲线 + 同分区基准 + 完播率 | `--cid` `--page` |
+| `creator-retention [id]` | 逐点留存曲线 + 同分区基准 + 完播率（`value` 是接口原值，按曲线看趋势） | `--cid` `--page` |
 | `creator-play-analyze <id>` | 封标点击率/3秒跳出/互动率/播转粉 | — |
 | `creator-archive-index` | 全稿完播率一览 | `--pn` `--ps`（≤20） `--order` `--all` |
 | `creator-trans-fans <id>` | 转粉分析 | — |
@@ -574,7 +574,7 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `creator-set-info` | 设置项（自动回复/字幕/下载/mcn） | — |
 | `creator-protection` | 创作保护状态 | — |
 | `creator-season-used` | 已占用合集位（多为 null） | — |
-| `creator-home` | 首页/运营位杂项（白名单直连） | `--what` |
+| `creator-home` | 首页/运营位杂项（白名单直连） | `--what` `--param k=v` |
 | `creator-playsource` | 播放来源占比（当前返回空） | — |
 | `creator-dist` | 观众地域/性别/年龄/平台 | — |
 | `creator-survey` | 昨日单稿增量（survey） | `--type 1-8` |

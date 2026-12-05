@@ -5,6 +5,27 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.10.1] - 2026-12-05
+
+用旧号（Lv4 / 36 粉 / 1 支稿）对 v0.10.0 的全部只读创作中心命令做真实回放（82 个用例，含 13 个 `creator-home` 变体），修掉实测暴露的兼容性问题。命令数不变（162），测试 94 → 96。
+
+### Fixed
+
+- `creator-tag-recommend`：接口 `data` 实际是数组而不是 `{list:[...]}`，原实现按 dict 取 `.list` 直接 `AttributeError`；现在两种形态都兼容。
+- `creator-adorders`：`satisfy_status` 实际是 int（如 `1`），原实现对它调 `compact()` 崩溃；现在只对 dict 做压缩，标量原样透传。
+- `creator-archive-index`：稿件统计里的点赞字段实际叫 `likes` 而不是 `like`，导致输出缺点赞；现在 `like`/`likes` 都认。
+
+### Changed
+
+- `creator-retention`：`viewer_quit` / `peer_viewer_quit` 的 `num` 改名为 `value`。实测该值随片长递减（84s 稿件 10s→7751、84s→6），更像“该时点剩余观看人数”，同分区基准超出片长还会变负，原“退出人数”注释会误导；`note` 已同步。
+- `creator-fans-portrayal`：`fans_activity` 从嵌套对象拍平成 `{hour,total_inc}`。
+- `creator-home` 新增 `--param k=v`（可重复），用于 `ai-report` / `c-public` 这类需要额外查询参数的运营位。
+
+### Verified
+
+- 旧号 82 用例：74 OK / 3 EMPTY / 3 API_ERR / 2 FAIL；失败项均为已知下线或无参数运营位，不是新 bug。
+- 离线测试 96 个全过，新增 `creator-tag-recommend` 裸数组、`creator-adorders` int 状态两个回归用例。
+
 ## [0.10.0] - 2026-12-05
 
 把 2026-12-05 探测记录里**所有 code=0 的创作中心只读接口**全部收录成命令，命令总数 128 → 162，创作中心 46 → 80（67 只读 / 13 写）。

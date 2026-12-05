@@ -535,7 +535,7 @@ class CreatorDiagnoseTest(unittest.TestCase):
 
     def test_quit_series_adds_readable_time(self):
         out = bili._quit_series([{"duration_key": 0, "num": 10}, {"duration_key": 75, "num": 3}, "bad"])
-        self.assertEqual(out[1], {"sec": 75, "time": "1:15", "num": 3})
+        self.assertEqual(out[1], {"sec": 75, "time": "1:15", "value": 3})
         self.assertEqual(len(out), 2)
 
     def test_member_get_switches_and_restores_referer(self):
@@ -616,7 +616,7 @@ class CreatorDiagnoseTest(unittest.TestCase):
         self.assertEqual(src["play_top"][0], {"channel": "new_pc", "value": 50})
         por = bili.cmd_creator_fans_portrayal(c, p.parse_args(["creator-fans-portrayal"]))
         self.assertEqual(por["age"], {"age_one": 10})
-        self.assertEqual(por["activity_24h"][2], {"hour": 2, "value": 3})
+        self.assertEqual(por["activity_24h"][2], {"hour": 2, "total_inc": 3})
         self.assertEqual(por["source"], {"video": 5})
 
     def test_source_empty_is_not_an_error(self):
@@ -670,6 +670,15 @@ class CreatorDiagnoseTest(unittest.TestCase):
         self.assertEqual(out["tags"][0]["tag"], "罗小黑")
         self.assertEqual(c.calls[0][1], {"typeid": 122})
 
+    def test_tag_recommend_tolerates_bare_list(self):
+        # 2026-12-05 旧号实测：data 直接就是数组，不是 {list: [...]}
+        c = self.FakeMemberClient(routes={"tag/recommend": [
+            {"tag": "自制", "checked": 0}, {"tag": "爱情", "checked": 0}]})
+        out = bili.cmd_creator_tag_recommend(c, bili.build_parser().parse_args(
+            ["creator-tag-recommend", "--tid", "122"]))
+        self.assertEqual(out["count"], 2)
+        self.assertEqual(out["tags"][0]["tag"], "自制")
+
 
 class CreatorFullCatalogTest(unittest.TestCase):
     """2026-12-05 全量收录的创作中心接口：只测路由与空数据容错，不联网。"""
@@ -711,6 +720,15 @@ class CreatorFullCatalogTest(unittest.TestCase):
         out = bili.cmd_creator_home(c, bili.build_parser().parse_args(["creator-home", "--what", "tool"]))
         self.assertEqual(out["data"], {"list": [1, 2]})
         self.assertIn("/x/web/index/tool", c.calls[0][0])
+
+    def test_adorders_tolerates_int_status(self):
+        # 2026-12-05 旧号实测：satisfy_status 是 int，不能再把它丢给 compact()
+        c = self.FakeClient(routes={"archive/adorder/list": {
+            "satisfy_status": 1,
+            "official_declare": {"display": 1, "label_name": "花火官方合作"}}})
+        out = bili.cmd_creator_adorders(c, bili.build_parser().parse_args(["creator-adorders"]))
+        self.assertEqual(out["satisfy_status"], 1)
+        self.assertEqual(out["official_declare"]["label_name"], "花火官方合作")
 
     def test_medal_510002_is_reported_not_raised(self):
         c = self.FakeClient(fail={"medal/status": (510002, "up主没有勋章资格")})

@@ -12,7 +12,7 @@
 - `scripts/api_catalog.py`：477 个接口（文档 476 + 实测补充 1）的自动目录（slug/方法/鉴权/参数）由 AI 从上游文档抽取生成
 - `SKILL.md` 与 `references/*.md`：命令速查、端点表、字段说明、登录细节、创作中心实测结论，由 AI 整理
 - `.github/workflows/*`、`docs/*`、README、CONTRIBUTING、SECURITY、THIRD-PARTY-NOTICES：由 AI 起草
-- 测试策略与 `tests/`（94 个离线用例：账号解析、视频 ID、格式化、WBI 签名、csrf 打码、dry-run、子命令计数、URL 白名单、CSV 注入、输出视图、接口目录、创作中心诊断（留存/播放分析/完播率/评论与弹幕分页/收益容错）、PR/Issue 分流、AI 合并门禁）由 AI 设计
+- 测试策略与 `tests/`（96 个离线用例：账号解析、视频 ID、格式化、WBI 签名、csrf 打码、dry-run、子命令计数、URL 白名单、CSV 注入、输出视图、接口目录、创作中心诊断（留存/播放分析/完播率/评论与弹幕分页/收益容错）、PR/Issue 分流、AI 合并门禁）由 AI 设计
 
 ## 人类负责的工作
 

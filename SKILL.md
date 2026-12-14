@@ -381,7 +381,7 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-archive 117698528873276
 
 # 合集：列表 → 某个合集的视频 → 某条稿件属于哪个合集
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-seasons
-python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-section --season-id 9216442
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-section --section-id 10313229   # 参数是小节 ID，不是合集 ID
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" creator-season-aid 117698528873276
 
 # 电磁力（当期）
@@ -413,6 +413,9 @@ creator-del-article <cvid>
 # 封面上传 → 拿 cover URL
 creator-cover ./cover.jpg
 
+# 换已发布稿件的封面（filename=投稿时的上传 key，tid/tag 必须照抄原稿）
+creator-cover ./cover.png --apply BV1gYC9zaEJ4 --filename n261214tx5u0mfy7g5v0d19kja7o3unc --tid 122 --tag "调试,数码" --yes
+
 # 投稿：完整链路（预上传→分片→结束→add/v3 投递）
 creator-upload ./video.mp4 --title "标题" --tid 31 --tag "UTAU,翻唱" --desc "简介" --cover ./cover.jpg
 creator-upload ./video.mp4 --title "标题" --tag "测试" --no-submit     # 只传文件不投递
@@ -430,19 +433,23 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 
 - **新号 / Lv0 空数据不是报错**：`x/web/index/stat` 返回 `data: null`（`creator-stat` 已经输出 `empty: true` + 提示）；`creator-trend` 是 0 天、`creator-dist` 全 0、`creator-seasons` total 0、`creator-archives` count 0。这些是账号没有稿件，不是接口挂了。
 - **合集创建不是看等级**：官方说合集功能要 Lv≥2，但实测一个 Lv4、36 粉、0 个合集的旧号 `season/add` 同样回 `20082 您创建的合集个数太多了`；Lv0 号也是 20082。所以这个码在“0 合集”时出现，实际是账号没开通合集权限，不是真到上限。封面 `cover/up` 不受影响，三个号都能成功。
-- **上传 601 是 IP/设备级**：同一台机器换三个账号（Lv0、Lv4×2）预上传都回 `406 + code 601 您上传视频过快`，冷却 4 分钟重试仍复现；不是单个账号被限，别连续试。
-- `season/edit`、`season/del` 传不存在的 season id 回 `-500 服务器开小差了`；`section/edit` 回 `20085 合集当前状态不允许编辑`；`episodes/add` 回 `-404 啥都木有`。这些说明请求体结构是被服务端接受的（不是 `-400` 参数错），可当“结构校验”用。
+- **上传 601 是 IP/设备级**：同一台机器换三个账号（Lv0、Lv4×2）预上传都回 `406 + code 601 您上传视频过快`；2026-12-14 实测 300 秒仍复现、再等 600 秒才恢复，实际约 10–15 分钟，不是 4 分钟。别连续试。
+- `season/edit`、`season/del` 传不存在的 season id 回 `-500 服务器开小差了`；`section/edit` 回 `20085 合集当前状态不允许编辑`；`episodes/add` 回 `-404 啥都木有`。这些说明请求体结构是被服务端接受的（不是 `-400` 参数错），可当“结构校验”用。注意对**真实但刚过审**的 aid，`season/switch` 也可能回 `-404`，那是合集接口未就绪，换 `episodes/add`。
 - `creator-seasons` 必须传 `pn`/`ps`，缺了直接 `-400`；返回结构是 `data.seasons[].season`，小节在 `sections.sections`。
 - `creator-section` 的参数 `id` 其实是**小节 ID**（文档写“合集 ID”是错的），`section` 字段也恒为空，真实数据在 `data.episodes`。
 - `creator-archives`（`x2/creative/web/archives/sp`）官方注明多数字段为空：`ptime`/`ctime` 常为 0，要看发布时间用 `video` 或 `creator-archive`。
 - 合集编辑/小节编辑/加视频的正文都是 JSON 且结构固定：`season/edit` 用 `{season:{id,title,cover,desc}, sorts:[]}`；`section/edit` 用 `{section:{id,seasonId,title,type:1}, sorts:[]}`；`episodes/add` 用 `{sectionId, episodes:[{title,aid,cid,charging_pay:0}]}`。少一层嵌套或少了 `sorts` 都会 `-400`。
-- 一个稿件只能进一个合集：已在别处的稿件再加会回 `20080`；用 `creator-season-switch --aid BV...`（不带 season-id）才会从合集移除。
+- 一个稿件只能进一个合集：已在别处的稿件再加会回 `20080`；用 `creator-season-switch --aid BV...`（不带 season-id）才会从合集移除。**新过审稿件首次归集优先用 `creator-episodes-add`**。
 - 封面上传的 `cover` 必须是 **data URI**（`data:image/jpeg;base64,...`），纯 base64 会 `-400`。
 - `creator-upload --probe --yes` 只跑 preupload 拿线路参数，不传分片，适合先确认上传通道是否可用。
 - `creator-rating-history` 已 404（`/studio/up-rating/rating/history`，`v3` 版本同样 404），只能看当期 `creator-rating`。
 - `creator-playsource` 返回 `data: null`（带不带 `type` 都空），该账号没有来源明细，不是调用错。
 - `creator-topic-types` 恒报 `20003 数据服务异常`，接口还在但服务端不可用。
-- 上传不是单个请求：`preupload`（GET 拿 endpoint/upos_uri/auth/biz_id/chunk_size）→ POST 元数据拿 `upload_id` → PUT 分片（`partNumber` 从 1、chunk 从 0、eTag 取响应头）→ 结束上传 → `add/v3` 投递。`--yes` 前请确认文件与标题，投稿会进审核队列。
+- 上传不是单个请求：`preupload`（GET 拿 endpoint/upos_uri/auth/biz_id/chunk_size）→ POST 元数据拿 `upload_id` → PUT 分片（`partNumber` 从 1、chunk 从 0）→ **POST 结束上传** → `add/v3` 投递。`--yes` 前请确认文件与标题，投稿会进审核队列。
+- **结束上传只认 POST**：照上游 curl 示例发 PUT 一律 `InvalidArgument`，POST 才回 `{"OK":1,...}`（2026-12-14 实测）。新版网关的分片响应**可能完全没有 ETag 头**，脚本会退化为分片 MD5，不要因此判定上传失败。
+- **`videos[].filename` 是全局规则**：`add/v3` 和 `x/vu/web/edit` 都要求「上传 key 去掉目录和 `.mp4`」的纯 key（如 `n261214tx5u0mfy7g5v0d19kja7o3unc`）；原文件名、带 `.mp4`、`upos://...` 全回 `21015`。`creator-edit` 已做本地校验，缺了会直接报错而不是裸 21015。
+- **同一稿件 edit 别连打**：第 2 次起回 `21540 请求过于频繁`，脚本已强制同一 aid 两次 edit 间隔 ≥10 秒。换封面后公开页约 1–2 分钟才换图，这段时间不要重试。
+- **封面不是立刻生效**：edit 成功但 `video` 仍返回旧自动截帧属正常，等约 2 分钟再看；`creator-archives`/`creator-archive` 的 `cover` 字段恒为空，核对封面只能看 `video`。
 
 ## 命令速查
 

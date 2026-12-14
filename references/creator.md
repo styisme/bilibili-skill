@@ -119,22 +119,52 @@
    - 返回 `endpoint`、`upos_uri`（形如 `upos://ugcfx/bup/...`）、`auth`、`biz_id`、`chunk_size`。
    - `r=probe` 可探测线路。
 2. **POST 元数据**：`https://<endpoint>/<upos_uri 去掉 upos:// 前缀，扩展名改 .json>`，body 含 `name/upload_id/profiles/size/...`，返回 `upload_id`。
-3. **PUT 分片**：`https://<endpoint>/<upos_uri>`，URL 参数 `partNumber`（从 1 起）、`uploadId`、`chunk`（从 0 起）、`chunks`（总片数）、`size`、`start`、`end`、`total`；header `Authorization: <auth>`。每片响应头 `ETag` 记录。
-4. **结束上传**：同 URL，参数 `output=json`、`name`、`profile=ugcfx/bup`、`uploadId`、`bizid`；body 为 `{"parts":[{"eTag":...,"partNumber":...}],"fname":...,"profile":"ugcfx/bup","uploadId":...,"cid":biz_id}`。上游文档正文写 POST，curl 示例是 PUT——按 upos 惯例用 PUT。
-5. **投递**：`POST x/vu/web/add/v3`，表单 `csrf` + `data`（JSON 字符串），字段见上游 `upload.md`：`title`、`copyright`、`tid`、`tag`、`desc`、`cover`、`videos[]`（含 `filename`=upos_uri、`title`、`cid`）。
+3. **PUT 分片**：`https://<endpoint>/<upos_uri>`，URL 参数 `partNumber`（从 1 起）、`uploadId`、`chunk`（从 0 起）、`chunks`（总片数）、`size`、`start`、`end`、`total`；header `Authorization: <auth>`。
+   - 旧网关每片响应头带 `ETag`；**新版网关只回 `MULTIPART_PUT_SUCCESS` 正文、完全没有 ETag 头**（2026-12-14 实测）。脚本此时退化为分片 MD5 当 `eTag`，服务端结束上传时并不校验该字段内容，可以正常合成。
+4. **结束上传**：同 URL，参数 `output=json`、`name`、`profile=ugcfx/bup`、`uploadId`、`bizid`；body 为 `{"parts":[{"eTag":...,"partNumber":...}],"fname":...,"profile":"ugcfx/bup","uploadId":...,"cid":biz_id}`。
+   - **只认 POST**。上游正文写 POST、curl 示例写 PUT，照示例发 PUT 一律 `InvalidArgument`；改成 POST 后返回 `{"OK":1,"location":...}`（2026-12-14 实测）。
+   - 响应里的 `key` 形如 `/ugcfx/bup/n261214tx5u0mfy7g5v0d19kja7o3unc.mp4`，这就是下一步要用的上传 key。
+5. **投递**：`POST x/vu/web/add/v3`，表单 `csrf` + `data`（JSON 字符串），字段见上游 `upload.md`：`title`、`copyright`、`tid`、`tag`、`desc`、`cover`、`videos[]`（含 `filename`、`title`、`cid`）。
+   - **`videos[].filename` 必须是「上传 key 去掉目录和 `.mp4`」**，即 `n261214tx5u0mfy7g5v0d19kja7o3unc` 这种纯 key。原文件名、带 `.mp4` 的 key、`ugcfx/bup/...`、`upos://...` 全部回 `21015 第(1)个视频可能上传过程出现问题`（2026-12-14 实测）。
+   - 同一条规则对 `x/vu/web/edit` 同样成立，是**全局规则**，不是 add 独有。
 
 实测（2026-11-29，Lv4 账号走完整条链路，Lv0 新号被 601 限流）：
 - `--probe --yes` 只打第一段，确认 `endpoint/upos_uri/auth/biz_id/chunk_size` 是否齐全，不传字节。
 - `preupload` 必须带 `buvid=<buvid3>`，不带容易被判异常；新号会回 `HTTP 406 + code 601 您上传视频过快`（带 `v_voucher`），等冷却后再说。
-- 分片与结束上传的 `eTag` 取响应头、结束上传用 PUT 的假设，仅在 Lv4 账号实跑过一次纯图片探测，**真正的视频分片链路仍未验证**。
+- **601 的冷却比想象的长**：2026-12-14 实测等 300 秒仍复现，再等 600 秒才恢复，实际约 10–15 分钟。别按“4 分钟”去反复试探。
+
+实测（2026-12-14，mid 1400363141 真实投稿成功一次：单 P、2:39、720×1568、13.9MB）：
+- 上面的链路五步全部走通，aid `117785032133747` / `BV1gYC9zaEJ4`。
+- 与上游文档的三处差异就是「ETag 可能没有」「结束上传只认 POST」「filename 是纯 key」，已写进代码和本页。
+- `creator-upload --no-submit` 只跑到结束上传，会回显 `upload_key`，**记下来**：之后换封面/改稿要用它当 `videos[].filename`。
+
+## 改稿与换封面（2026-12-14 实测）
+
+`creator-edit` 打 `x/vu/web/edit`，正文必须带 `videos[]`，`filename` 规则见上（纯 key，无 `.mp4`）。
+
+- **`21540 请求过于频繁`**：同一稿件连续 edit，第 2 次起就中。脚本现在会在发送前等待，保证同一 aid 的两次 edit 间隔 ≥10 秒；文档层面也不要连打。
+- **换封面不是立刻生效**：改完 edit 后 `video` 接口仍返回旧的自动截帧（如 `70d3c4d7….jpg`），约 2 分钟后才变成新图（如 `cf8c8bd4….png`）。这段时间**不要重试**，重试会撞 21540。
+- **只改封面也要整份重写**：`title/tid/tag/desc` 必须照抄原稿，漏一个或写错一个字就会覆盖掉现稿。
+
+一次到位的用法（脚本已封装）：
+
+```bash
+# 上传并写回（filename/tid/tag 必须给，title/cid 自动取现稿）
+bili.py creator-cover cover.png --apply BV1gYC9zaEJ4 \
+  --filename n261214tx5u0mfy7g5v0d19kja7o3unc --tid 122 --tag "调试,数码" --yes
+```
+
+**已知限制**：现有创作中心接口（`x/web/archive/videos`、`creator-archives`、`creator-archive-view`）都**不返回已发布稿件的上传 key**，所以 `--filename` 只能来自投稿时 `creator-upload` 的 `upload_key`，或 `x/vu/web/edit` 的历史正文。拿不到时只能重新走 `creator-upload` 或人工在创作中心后台确认，脚本不会替你猜。
+
+另外注意：`creator-archives` / `creator-archive` 返回的 `archive.cover` **恒为空**，不能用来判断“有没有封面”；换封面后要核对只能看 `video <BV>` 的 `cover`。`creator-archive-view` 只返回字段名列表，不含真实值。
 
 ## 其他写接口
 
 | 命令 | 接口 | 说明 |
 |---|---|---|
-| `creator-cover` | `x/vu/web/cover/up` | 表单 `csrf` + `cover`（**必须 data URI**：`data:image/jpeg;base64,...`），返回 `url`；比例建议 16:10。实测 Lv0 也能成功 |
+| `creator-cover` | `x/vu/web/cover/up` | 表单 `csrf` + `cover`（**必须 data URI**：`data:image/jpeg;base64,...`），返回 `url`；比例建议 16:10。实测 Lv0 也能成功。带 `--apply <aid|bvid>` 时上传完会接着打 `x/vu/web/edit` 写回已发布稿件 |
 | `creator-submit` | `x/vu/web/add/v3` | 原样投递官方 JSON |
-| `creator-edit` | `x/vu/web/edit` | 编辑已有稿件，body 与 add 类似但需 `aid`/`cid` |
+| `creator-edit` | `x/vu/web/edit` | 编辑已有稿件，body 与 add 类似但需 `aid`/`cid`；`videos[].filename` 缺失或形态不对会本地直接报错（不再裸 21015），同一稿件两次 edit 自动隔 10 秒 |
 | `creator-del-article` | `x/web/article/delete` | `aid`(cvid) + `csrf`，不可恢复 |
 | `creator-del-dynamic` | `api.bilibili.com/x/dynamic/feed/operate/remove` | `dyn_id` + `csrf`，不可恢复 |
 | `creator-post` | 任意 | 透传写接口，自动补 `csrf`，支持 `--json @file`；URL 回显里 csrf 已打码 |
@@ -146,13 +176,13 @@
 1. `season/add`（title + cover + csrf）→ `data: <新 season id>`；返回的合集自带一个默认小节「正片」。
 2. `season/edit` 正文必须是 `{season:{id,title,cover,desc}, sorts:[]}`；漏 `sorts` 或把字段平铺都会 `-400`。
 3. `section/edit` 正文 `{section:{id,seasonId,title,type:1}, sorts:[]}`，`seasonId` 必填（脚本会翻合集列表自动反查）。
-4. `section/episodes/add` 正文 `{sectionId, episodes:[{title,aid,cid,charging_pay:0}]}`；一个稿件只能进一个合集，已在别处会回 `20080`。
+4. `section/episodes/add` 正文 `{sectionId, episodes:[{title,aid,cid,charging_pay:0}]}`；一个稿件只能进一个合集，已在别处会回 `20080`。**新过审稿件首次归集优先用它**：2026-12-14 实测刚通过审核的稿件（`state=0`、`play=46`）打 `season/switch` 连续两次都回 `-404 啥都木有`，同样参数换 `episodes/add` 一次成功。
 5. `season/switch` 用 `{aid, season_id:null, section_id:null, title}` 移除；注意 `null` 必须真的发出去，被裁剪掉就变 `-400`。
 6. `season/del` 删掉测试合集，`creator-seasons` 数量回落，确认无残留。
 
 Lv0 账号：`season/add` 一律 `20082 您创建的合集个数太多了`；`cover/up` 正常。
 Lv4 旧号（36 粉，0 合集，1 个稿件）：`season/add` **同样 20082**——说明该码在 0 合集时出现代表“合集权限未开通”，不是真的到上限；官方口径是合集功能需权益等级 Lv≥2，但这个号满足等级仍被拒，具体门槛只能靠多账号对比。
-同一台机器三个账号 `preupload` 全 601，冷却 4 分钟仍 601 → 属 IP/设备级限流，不是单账号问题。
+同一台机器三个账号 `preupload` 全 601，属 IP/设备级限流，不是单账号问题；2026-12-14 实测真正恢复要 10–15 分钟（300 秒探一次若仍 601，再等 600 秒）。
 
 请求体结构的旁证（不产生副作用）：传不存在的 id 时，`season/edit`/`season/del` 回 `-500`，`section/edit` 回 `20085 合集当前状态不允许编辑`，`episodes/add` 回 `-404`。都过了参数校验，说明嵌套 JSON + `sorts` 的写法是对的。
 
@@ -176,6 +206,8 @@ Lv4 旧号（36 粉，0 合集，1 个稿件）：`season/add` **同样 20082**�
 - 封面上传 `cover` 必须 `data:image/*;base64,` 前缀，纯 base64 回 `-400`（实测 A/B 对比得到）。
 - 错误 URL 里会带 `?csrf=...`，脚本在所有 BiliError/日志里统一打成 `csrf=***`，别在别处再回显。
 - `season/add` 上游文档 URL 少一个 `h`（写成 `ttps://`）。
+- **刚投完稿的状态别误读**（2026-12-14 实测时间线）：投递成功瞬间 `creator-archives` 就会出现该 aid，但 `state=0`、`duration=0`、`cover=""`；约 10 分钟后 `duration` 变正、`play` 开始涨、`pubtime` 才出现，稿件才真正公开。`duration=0` 表示还在转码/审核；`video BV...` 在公开前回 `-404` 是正常现象，不是失败。
+- `season/switch` 对刚过审的稿件可能回 `-404 啥都木有`（稿件确实存在且公开），改用 `creator-episodes-add` 或等几分钟重试；脚本的 `-404` hint 已改成指向这条路。
 
 ## 已确认下线/无权限的创作中心路径（2026-12-05 实测，别重复踩）
 

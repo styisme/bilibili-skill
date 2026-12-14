@@ -53,7 +53,7 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.10.2"
+VERSION = "0.11.0"
 
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
@@ -76,7 +76,7 @@ CODE_HINT = {
     -412: "请求被拦截：客户端 IP 被风控，降低频率、稍后重试或换网络",
     -403: "访问权限不足：多半需要登录或 WBI 签名",
     -400: "请求错误：检查参数名与类型（多数 id 必须是数字）",
-    -404: "目标不存在或已删除",
+    -404: "目标不存在或已删除；刚过审的稿件挂合集若报此码，多半是合集接口还没就绪，改走 creator-episodes-add 或等几分钟重试",
     -799: "请求过于频繁，需要等待",
     62002: "稿件不可见（可能被删除或设为私密）",
     62004: "稿件审核中",
@@ -3821,12 +3821,20 @@ def cmd_creator_season_switch(c: BiliClient, a) -> dict:
     """把稿件挂到合集/小节，或不给 season_id 表示从合集移除。"""
     csrf = _need_csrf(c)
     k, v = bvid_or_aid(a.aid)
-    aid = v if k == "aid" else c.view(a.aid).get("aid")
+    if k == "aid":
+        aid = v
+    else:
+        # 刚过审的稿件在公开 view 上可能还取不到 aid，优先走创作中心自己的稿件信息
+        d = _member_data(c, "x/web/archive/videos", {"bvid": v})
+        aid = (d.get("archive") or {}).get("aid") or c.view(a.aid).get("aid")
+        if not aid:
+            raise BiliError(-404, f"找不到稿件：{a.aid}")
     # season_id / section_id 传 null 才是"移除"，所以这里不能走 compact（会丢掉 None）
     body = {"aid": aid, "season_id": a.season_id, "section_id": a.section_id, "title": a.title}
+    note = ("season_id 传空表示把它从合集里移除" if a.season_id is None
+            else "挂到指定合集/小节；刚过审稿件若回 -404，改用 creator-episodes-add")
     return _write(c, a, "POST", f"{MEMBER}/x2/creative/web/season/switch",
-                  params={"csrf": csrf}, body=body,
-                  note="season_id 传空表示把它从合集里移除")
+                  params={"csrf": csrf}, body=body, note=note)
 
 
 def cmd_creator_del_dynamic(c: BiliClient, a) -> dict:
@@ -3844,11 +3852,85 @@ def cmd_creator_del_article(c: BiliClient, a) -> dict:
                   form={"aid": a.cvid, "csrf": csrf}, note="删除专栏不可恢复")
 
 
+EDIT_MIN_INTERVAL = 10.0  # 同一稿件连续 edit 实测第 2 次起就回 21540 请求过于频繁
+FILENAME_TIP = ("必须填上传 key：结束上传响应里的 key 去掉目录和 .mp4，形如 "
+                "n261214tx5u0mfy7g5v0d19kja7o3unc；原文件名/带 .mp4/upos:// 一律回 21015")
+
+
+def _edit_wait(aid, interval: float = EDIT_MIN_INTERVAL) -> float:
+    """同一 aid 的 edit 之间至少隔 interval 秒，避免 21540。时间戳落缓存目录，跨进程有效。"""
+    if not aid:
+        return 0.0
+    path = os.path.join(CACHE_DIR, f"edit-last-{int(aid)}.ts")
+    try:
+        with open(path, encoding="utf-8") as f:
+            last = float((f.read() or "0").strip())
+    except (OSError, ValueError):
+        last = 0.0
+    wait = interval - (time.time() - last)
+    if wait > 0:
+        time.sleep(min(wait, interval))
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f"{time.time():.3f}")
+    except OSError:
+        pass  # 缓存目录不可写不影响主流程
+    return max(wait, 0.0)
+
+
+def _edit_payload(aid, cid, title, filename, cover, tid, tag, desc="", copyright=1) -> dict:
+    """拼 x/vu/web/edit 正文：换封面只需改 cover，其余字段照抄原稿，缺字段会被整份覆盖。"""
+    return {
+        "aid": int(aid), "videos": [{"filename": filename, "title": title, "desc": "",
+                                     "cid": int(cid)}],
+        "cover": cover, "cover43": "", "title": title, "copyright": copyright,
+        "tid": int(tid), "tag": tag, "desc_format_id": 9999, "desc": desc or "",
+        "recreate": -1, "dynamic": "", "interactive": 0, "act_reserve_create": 0,
+        "no_disturbance": 0, "no_reprint": 1, "subtitle": {"open": 0, "lan": ""},
+        "dolby": 0, "lossless_music": 0, "up_selection_reply": False,
+        "up_close_reply": False, "up_close_danmu": False, "web_os": 3,
+    }
+
+
+def _validate_edit_body(body: dict) -> None:
+    """就地校验 edit 正文：filename 缺失/形态不对时立刻报清楚，别等裸 21015。"""
+    vids = body.get("videos")
+    if not isinstance(vids, list) or not vids:
+        raise BiliError(-400, "编辑正文缺 videos[]：只改封面也要带 videos[]（filename/cid/title），否则必回 21015")
+    for i, v in enumerate(vids, 1):
+        if not isinstance(v, dict):
+            raise BiliError(-400, f"videos[{i}] 必须是对象")
+        fn = str(v.get("filename") or "").strip()
+        if not fn:
+            raise BiliError(-400, f"videos[{i}].filename 为空：{FILENAME_TIP}")
+        if fn.startswith("upos://") or "/" in fn or fn.lower().endswith(".mp4"):
+            raise BiliError(-400, f"videos[{i}].filename 形态不对：{FILENAME_TIP}（当前={fn}）")
+
+
 def cmd_creator_cover(c: BiliClient, a) -> dict:
-    """上传封面：把图片 base64 后作为表单字段 cover 提交，返回可直接填进投稿 payload 的 cover URL。"""
+    """上传封面，返回可填进投稿 payload 的 cover URL；带 --apply <aid|bvid> 时顺手写回已发布稿件。"""
     csrf = _need_csrf(c)
     if not os.path.exists(a.image):
         raise BiliError(-404, f"图片不存在：{a.image}")
+    if getattr(a, "apply", None):
+        # 缺参数先报，别等图传完了才发现写不回去（cover/up 是写操作，传了就是垃圾文件）
+        missing = [name for name, val in (("--filename", getattr(a, "filename", None)),
+                                          ("--tid", getattr(a, "tid", None)),
+                                          ("--tag", getattr(a, "tag", None))) if not val]
+        if missing:
+            raise BiliError(-400, "带 --apply 时还缺：" + "、".join(missing) +
+                            "。filename 是原投稿的上传 key（creator-upload --no-submit 会回显 upload_key），"
+                            "tid/tag 必须照抄原稿，否则这次 edit 会覆盖掉原标题/分区/标签")
+        if not a.yes:
+            return {"dry_run": True, "step1": {"method": "POST", "url": f"{MEMBER}/x/vu/web/cover/up",
+                                               "form": {"csrf": "***(已自动带上)", "cover": "***(base64 图片)"}},
+                    "step2": {"method": "POST", "url": f"{MEMBER}/x/vu/web/edit",
+                              "json": {"aid": "(按 --apply 反查)", "videos[].filename": getattr(a, "filename", None),
+                                       "cover": "***(上一步返回的 URL)", "title": "(自动取现稿)",
+                                       "tid": getattr(a, "tid", None), "tag": getattr(a, "tag", None)},
+                              "note": "封面不会立刻生效，公开页约 1–2 分钟后才换图，别重复提交"},
+                    "hint": "确认后加 --yes：先传封面再写回稿件"}
     if not a.yes:
         return {"dry_run": True, "method": "POST", "url": f"{MEMBER}/x/vu/web/cover/up",
                 "form": {"csrf": "***(已自动带上)", "cover": "***(base64 图片)"},
@@ -3865,7 +3947,34 @@ def cmd_creator_cover(c: BiliClient, a) -> dict:
                   data={"csrf": csrf, "cover": cover_val},
                   headers={"Content-Type": "application/x-www-form-urlencoded"})
     d = r.get("data") or {}
-    return compact({"ok": True, "cover": d.get("url")})
+    cover_url = d.get("url")
+    if not getattr(a, "apply", None):
+        return compact({"ok": True, "cover": cover_url})
+    if not cover_url:
+        raise BiliError(-500, f"封面上传没返回 url，无法写回稿件：{r}")
+    # --apply：先按 bvid/aid 拿到现稿的 aid/cid/title，再拼 edit 正文
+    k, v = bvid_or_aid(str(a.apply))
+    cur = _member_data(c, "x/web/archive/videos", {"bvid": v} if k == "bvid" else {"aid": v})
+    arc = cur.get("archive") or {}
+    vids = cur.get("videos") or []
+    if not arc.get("aid") or not vids:
+        raise BiliError(-404, f"取不到稿件信息：{a.apply}（换封面只对已过审稿件有效）")
+    cid = getattr(a, "cid", None) or vids[0].get("cid")
+    body = _edit_payload(aid=arc["aid"], cid=cid, title=getattr(a, "title", None) or arc.get("title") or "",
+                         filename=a.filename, cover=cover_url, tid=a.tid, tag=a.tag,
+                         desc=getattr(a, "desc", "") or "",
+                         copyright=getattr(a, "copyright", 1) or 1)
+    _validate_edit_body(body)
+    body["csrf"] = csrf
+    _edit_wait(arc["aid"])
+    out = _write(c, a, "POST", f"{MEMBER}/x/vu/web/edit",
+                 params={"csrf": csrf, "ts": int(time.time() * 1000)}, body=body,
+                 note="换封面会整份覆盖稿件信息，title/tid/tag/desc 均按原稿重写")
+    if isinstance(out, dict):
+        out["cover_url"] = cover_url
+        out["aid"] = arc["aid"]
+        out["note"] = "封面已提交；公开页 cover 约 1–2 分钟后才换成新图，期间不要重复提交（会回 21540）"
+    return out
 
 
 def cmd_creator_post(c: BiliClient, a) -> dict:
@@ -3916,16 +4025,21 @@ def cmd_creator_edit(c: BiliClient, a) -> dict:
         raise BiliError(-404, f"文件不存在：{a.json_file}")
     with open(a.json_file, encoding="utf-8") as f:
         body = json.load(f)
+    _validate_edit_body(body)
     body.setdefault("csrf", csrf)
+    if a.yes:
+        _edit_wait(body.get("aid"))  # 同一稿件连打会回 21540，先等满 10s
     return _write(c, a, "POST", f"{MEMBER}/x/vu/web/edit",
-                  params={"csrf": csrf}, body=body, note="改稿会覆盖原稿信息")
+                  params={"csrf": csrf, "ts": int(time.time() * 1000)}, body=body,
+                  note="改稿会覆盖原稿信息；同一稿件 edit 之间至少隔 10 秒，否则 21540")
 
 
 def cmd_creator_upload(c: BiliClient, a) -> dict:
     """完整投稿链路：可选传封面 → 预上传 → 上传元数据 → 分片 PUT → 结束上传 → add/v3 投递。
 
-    ⚠️ 该链路按官方文档实现，但**未做真实投稿验证**（会真发稿，属于不可逆写操作）。
-    加 --no-submit 只上传文件、不投递，可用来验证前 4 步。
+    2026-12-14 已用真实账号完整投递成功一次（单 P、720×1568、13.9MB），关键差异见 references/creator.md：
+    分片可能没有 ETag 响应头（退化为 MD5）、结束上传只认 POST、`videos[].filename` 必须是上传 key 去掉 `.mp4`。
+    加 --no-submit 只上传文件、不投递，可用来验证前 4 步并拿到 upload_key。
     """
     csrf = _need_csrf(c)
     if not os.path.exists(a.file):
@@ -3984,23 +4098,28 @@ def cmd_creator_upload(c: BiliClient, a) -> dict:
                           raw=True, want_response=True)
             etag = (r.headers.get("ETag") or "").strip('"')
             if not etag:
-                raise BiliError(-500, "分片响应没有 ETag，无法结束上传（可用 --no-submit 复现排查）")
+                # 新版 upos 网关只回 MULTIPART_PUT_SUCCESS 正文、不带 ETag 响应头，
+                # 此时退化为分片 MD5（服务端在结束上传时不校验该字段内容）
+                etag = hashlib.md5(blob).hexdigest()
             parts.append({"partNumber": i + 1, "eTag": etag})
             sent += len(blob)
             if c.verbose:
                 sys.stderr.write(f"[upload] {i + 1}/{total_chunks} {sent}/{size}\n")
-    # 4) 结束上传（文档正文写 POST，curl 示例是 PUT，这里按 upos 惯例用 PUT）
-    fin = c.request("PUT", base, params={"output": "json", "name": name, "profile": "ugcfx/bup",
-                                         "uploadId": upload_id, "biz_id": biz_id},
+    # 4) 结束上传：新版 upos 网关只认 POST（PUT 一律回 InvalidArgument）
+    fin = c.request("POST", base, params={"output": "json", "name": name, "profile": "ugcfx/bup",
+                                          "uploadId": upload_id, "biz_id": biz_id},
                     json_body={"parts": parts}, headers=upos_h)
     if fin.get("OK") != 1:
         raise BiliError(-500, f"结束上传失败：{fin}")
+    # 结束上传返回的 key 形如 /ugcfx/bup/n2612...mp4，投递要的 filename 是「去掉目录和 .mp4」的纯 key
+    upload_key = (fin.get("key") or "").lstrip("/").rsplit(".", 1)[0] or os.path.splitext(name)[0]
     if a.no_submit:
         return compact({"ok": True, "uploaded": True, "biz_id": biz_id, "size": size,
-                        "cover": cover, "note": "已上传但未投递（--no-submit）"})
-    # 5) 投递稿件：filename 用不带后缀的上传文件名，cid 就是 biz_id
+                        "upload_key": upload_key, "cover": cover,
+                        "note": "已上传但未投递（--no-submit）；upload_key 记下来，改稿/换封面时要当 videos[].filename"})
+    # 5) 投递稿件：filename 必须是「上传 key 去掉 .mp4」，其余写法（原文件名/带扩展名/upos://）一律 21015
     payload = compact({
-        "videos": [{"filename": os.path.splitext(name)[0], "title": a.title, "desc": "",
+        "videos": [{"filename": upload_key, "title": a.title, "desc": "",
                     "cid": int(biz_id)}],
         "cover": cover, "cover43": "", "title": a.title, "copyright": a.copyright,
         "tid": a.tid, "tag": a.tag, "desc_format_id": 9999, "desc": a.desc or "",
@@ -5520,8 +5639,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("cvid", type=int)
     sp.add_argument("--yes", action="store_true")
 
-    sp = add("creator-cover", "上传封面，返回 cover URL", cmd_creator_cover)
+    sp = add("creator-cover", "上传封面，返回 cover URL；--apply 时顺手写回已发布稿件", cmd_creator_cover)
     sp.add_argument("image", help="本地图片路径（jpg/png）")
+    sp.add_argument("--apply", default=None, metavar="AID|BVID",
+                    help="上传后把封面写回这条已发布稿件（需同时给 --filename/--tid/--tag）")
+    sp.add_argument("--filename", default=None,
+                    help="该稿件的上传 key（结束上传的 key 去掉 .mp4）；creator-upload 会回显 upload_key")
+    sp.add_argument("--title", default=None, help="不填则自动取现稿标题")
+    sp.add_argument("--cid", type=int, default=None, help="不填则取第一个分P")
+    sp.add_argument("--tid", type=int, default=None, help="分区 ID，必须照抄原稿")
+    sp.add_argument("--tag", default=None, help="标签，逗号分隔，必须照抄原稿")
+    sp.add_argument("--desc", default="", help="简介，默认空（会覆盖原简介，请照抄）")
+    sp.add_argument("--copyright", type=int, default=1, choices=[1, 2], help="1 自制 / 2 转载")
     sp.add_argument("--yes", action="store_true")
 
     sp = add("creator-post", "创作中心任意写接口透传（自动带 csrf）", cmd_creator_post)

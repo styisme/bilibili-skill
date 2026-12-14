@@ -5,6 +5,29 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.11.0] - 2026-12-14
+
+按真实账号完整跑通「投稿 → 过审 → 换封面 → 挂合集」链路后的修正。命令数不变（162），测试 101 → 107。
+
+### Fixed
+
+- **结束上传改回 POST**：上游 curl 示例写 PUT，照抄一律 `InvalidArgument`；POST 才返回 `{"OK":1,...}`。此前的 PUT 实现在线上会把整条投稿链路卡在第 4 步（本次报告之前只修在云电脑安装副本里，仓库未同步）。
+- **分片没有 ETag 不再报错**：新版 upos 网关只回 `MULTIPART_PUT_SUCCESS` 正文、不带 ETag 响应头，旧实现直接抛 `-500`。现在退化为分片 MD5，服务端结束上传时不校验该字段。
+- **`videos[].filename` 改用上传 key**：`add/v3` 与 `x/vu/web/edit` 都要求「结束上传返回的 key 去掉目录和 `.mp4`」，用原文件名/带扩展名/`upos://` 全部回 `21015`。`creator-upload --no-submit` 现在会回显 `upload_key` 供后续改稿复用。
+- **`creator-edit` 前置校验**：正文缺 `videos[]`、`filename` 为空或带 `.mp4`/目录/`upos://` 时本地直接报清楚，不再让用户对着裸 `21015` 猜；同一 aid 两次 edit 自动间隔 ≥10 秒，避开 `21540 请求过于频繁`。
+- **`creator-season-switch` 的 `-404` 指错方向**：hint 改为「刚过审稿件合集接口可能未就绪，改走 `creator-episodes-add` 或等几分钟」；修正 dry-run 在挂载时也照打「移除」说明的问题；bvid 反查 aid 改走创作中心稿件信息，公开 `view` 拿不到时不再直接 `-404`。
+- 文档口径修正：601 冷却由「4 分钟」改为实测 10–15 分钟；`creator-section` 示例参数改为小节 ID；补刚投稿后 `duration=0` / `video -404` 的状态判读顺序。
+
+### Added
+
+- `creator-cover --apply <aid|bvid> --filename <key> --tid <id> --tag <tags>`：上传封面后自动反查现稿 aid/cid/title 并一次性提交 edit，封面替换不用再手拼 JSON。缺 `--filename/--tid/--tag` 会在上传前直接报错，避免传完图却写不回去。
+- 回归用例 6 个：edit 正文 filename 校验（缺失/带 `.mp4`/`upos://`）、edit 间隔等待、`creator-cover --apply` 缺参拦截与 dry-run 两步计划、edit 拼包字段。
+
+### Known limitations
+
+- 现有创作中心接口都不返回已发布稿件的上传 key，`creator-cover --apply` 的 `--filename` 只能取自投稿时的 `upload_key` 或历史 edit 正文；拿不到时脚本不会替你猜。
+- 换封面后公开页 `cover` 约 1–2 分钟才更新，期间重试会撞 `21540`。
+
 ## [0.10.2] - 2026-12-05
 
 在主力号（UID 1400363141，38 支稿 / 233 粉）对 v0.10.0 的新命令做真实回放（44 个只读用例）时修掉的问题。命令数不变（162），测试 96 → 101。

@@ -806,3 +806,97 @@ class CreatorFullCatalogTest(unittest.TestCase):
         a = bili.build_parser().parse_args(["creator-subtitle-videos"])
         with self.assertRaises(bili.BiliError):
             bili.cmd_creator_subtitle_videos(c, a)
+
+
+class CreatorEditWriteTest(unittest.TestCase):
+    """2026-12-14 真实投稿实测后加的写操作回归：只测校验与拼包，不联网。"""
+
+    class FakeClient:
+        csrf = "jct"
+        verbose = False
+        s = SimpleNamespace(
+            cookies=SimpleNamespace(get=lambda *a, **k: "sess"),
+            headers={"Referer": "https://www.bilibili.com/", "Origin": "https://www.bilibili.com"},
+        )
+
+        def __init__(self, data=None):
+            self.data = data or {}
+            self.calls = []
+
+        def request(self, method, url, params=None, json_body=None, data=None, headers=None, **_kw):
+            self.calls.append((method, url, json_body))
+            return {"data": self.data}
+
+        def get_json(self, url, params=None, **_kw):
+            self.calls.append(("GET", url, dict(params or {})))
+            return {"code": 0, "data": self.data}
+
+    def _edit_args(self, body):
+        path = os.path.join(tempfile.mkdtemp(), "edit.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(body, f)
+        return bili.build_parser().parse_args(["creator-edit", path, "--yes"])
+
+    def test_payload_uses_pure_key_without_mp4(self):
+        payload = bili._edit_payload(aid=1, cid=2, title="t", filename="n261214tx5u0mfy7g5v0d19kja7o3unc",
+                                     cover="https://archive.biliimg.com/bfs/archive/x.png", tid=122,
+                                     tag="调试,数码")
+        self.assertEqual(payload["videos"][0]["filename"], "n261214tx5u0mfy7g5v0d19kja7o3unc")
+        self.assertEqual(payload["videos"][0]["cid"], 2)
+        self.assertEqual(payload["tid"], 122)
+        self.assertEqual(payload["desc_format_id"], 9999)
+
+    def test_edit_rejects_missing_filename_without_hitting_api(self):
+        c = self.FakeClient()
+        a = self._edit_args({"videos": [{"cid": 2, "title": "t"}]})
+        with self.assertRaises(bili.BiliError) as ctx:
+            bili.cmd_creator_edit(c, a)
+        self.assertIn("filename", str(ctx.exception))
+        self.assertEqual(c.calls, [])
+
+    def test_edit_rejects_mp4_or_upos_form(self):
+        for name in ("n261214tx5u0mfy7g5v0d19kja7o3unc.mp4", "upos://ugcfx/bup/n261214tx5u0mfy7g5v0d19kja7o3unc",
+                     "ugcfx/bup/n261214tx5u0mfy7g5v0d19kja7o3unc"):
+            c = self.FakeClient()
+            a = self._edit_args({"aid": 1, "videos": [{"filename": name, "cid": 2}]})
+            with self.assertRaises(bili.BiliError):
+                bili.cmd_creator_edit(c, a)
+            self.assertEqual(c.calls, [])
+
+    def test_edit_accepts_pure_key_and_waits_between_calls(self):
+        c = self.FakeClient(data={"aid": 1})
+        a = self._edit_args({"aid": 1, "videos": [{"filename": "n_test", "cid": 2}], "title": "t", "tid": 122, "tag": "a"})
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(bili, "CACHE_DIR", tmp), \
+                mock.patch.object(bili.time, "sleep") as sleep:
+            bili.cmd_creator_edit(c, a)
+            self.assertEqual(c.calls[0][0], "POST")
+            self.assertIn("/x/vu/web/edit", c.calls[0][1])
+            bili.cmd_creator_edit(c, a)
+        self.assertTrue(sleep.called)
+
+    def test_cover_apply_requires_filename_tid_tag_before_upload(self):
+        c = self.FakeClient()
+        tmp = tempfile.mkdtemp()
+        img = os.path.join(tmp, "c.png")
+        with open(img, "wb") as f:
+            f.write(b"\x89PNG")
+        base = ["creator-cover", img, "--apply", "BV1gYC9zaEJ4", "--yes"]
+        with self.assertRaises(bili.BiliError) as ctx:
+            bili.cmd_creator_cover(c, bili.build_parser().parse_args(base))
+        msg = str(ctx.exception)
+        for opt in ("--filename", "--tid", "--tag"):
+            self.assertIn(opt, msg)
+        self.assertEqual(c.calls, [])
+
+    def test_cover_apply_dry_run_shows_two_steps(self):
+        c = self.FakeClient()
+        tmp = tempfile.mkdtemp()
+        img = os.path.join(tmp, "c.png")
+        with open(img, "wb") as f:
+            f.write(b"\x89PNG")
+        out = bili.cmd_creator_cover(c, bili.build_parser().parse_args(
+            ["creator-cover", img, "--apply", "BV1gYC9zaEJ4",
+             "--filename", "n_test", "--tid", "122", "--tag", "a,b"]))
+        self.assertTrue(out["dry_run"])
+        self.assertIn("cover/up", out["step1"]["url"])
+        self.assertIn("/x/vu/web/edit", out["step2"]["url"])

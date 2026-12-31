@@ -4,10 +4,11 @@
 [![Release](https://img.shields.io/github/v/release/styisme/bilibili-skill)](https://github.com/styisme/bilibili-skill/releases)
 [![License](https://img.shields.io/github/license/styisme/bilibili-skill)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.9%2B-blue)](https://github.com/styisme/bilibili-skill)
+[![Doubao%20Plugin](https://img.shields.io/badge/Doubao%20Plugin-install%20in%20one%20click-5B6BF0)](https://www.doubao.com/share-plugin/cgtf6h1wfclv7wumgjk733qknfo7zyd9)
 
 [中文](README.md) · English
 
-An unofficial bilibili CLI plus Agent Skill: query public data with one command, and read/write your own Creator Center. Current version **v0.8.1**.
+An unofficial bilibili CLI plus Agent Skill: query public data with one command, and read/write your own Creator Center. Current version **v0.11.0**.
 
 > **For learning and testing only. Do not abuse.**
 >
@@ -77,6 +78,17 @@ python -X utf8 scripts/bili.py --version
 ```
 
 To use it as an Agent Skill, place the directory under a skills root and rename it to `bilibili` so it matches the `name` in `SKILL.md`.
+
+### Doubao plugin (one-click install, no environment setup)
+
+The same capability is also packaged as a Doubao plugin. Open the link and confirm the install, then use it directly in a chat:
+
+**https://www.doubao.com/share-plugin/cgtf6h1wfclv7wumgjk733qknfo7zyd9**
+
+- After installing, pick "B站数据助手" under "技能·插件" below the input box in a new chat, or type `@` to find it (the business Skill name is `bilibili-data`; it ships the same `bili.py` and `references/`)
+- Run `doctor` first. Dependencies are still `python3` + `requests`, plus `segno` for QR login and `ffmpeg` for download merging
+- The plugin carries **no cookies**: login state is written only to `~/.bilibili-skill/cookie.txt` on your own machine via `login-import` or `login-qr`. Never paste cookies into a chat or a screenshot
+- The plugin is updated by the author, so this link always points to the latest upload; inside the plugin, `login-import` defaults to your home directory rather than `scripts/` (the plugin package may be read-only)
 
 ## Quick start
 

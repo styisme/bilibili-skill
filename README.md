@@ -4,10 +4,11 @@
 [![Release](https://img.shields.io/github/v/release/styisme/bilibili-skill)](https://github.com/styisme/bilibili-skill/releases)
 [![License](https://img.shields.io/github/license/styisme/bilibili-skill)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.9%2B-blue)](https://github.com/styisme/bilibili-skill)
+[![Doubao%20Plugin](https://img.shields.io/badge/Doubao%20Plugin-install%20in%20one%20click-5B6BF0)](https://www.doubao.com/share-plugin/cgtf6h1wfclv7wumgjk733qknfo7zyd9)
 
 [English](README.en.md) · 中文
 
-非官方的 B 站（bilibili）命令行工具 + Agent Skill：一条命令查公开数据，也能读写自己的创作中心。当前版本 **v0.8.1**。
+非官方的 B 站（bilibili）命令行工具 + Agent Skill：一条命令查公开数据，也能读写自己的创作中心。当前版本 **v0.11.0**。
 
 > **仅供学习与测试使用，请勿滥用。**
 >
@@ -74,7 +75,7 @@ git clone https://github.com/styisme/bilibili-skill.git
 cd bilibili-skill
 pip install -r requirements.txt
 python -X utf8 scripts/bili.py --help
-python -X utf8 scripts/bili.py --version        # bili.py 0.8.1
+python -X utf8 scripts/bili.py --version        # bili.py 0.11.0
 ```
 
 当作 Agent Skill 使用时，把目录放到 skills 根下并把文件夹名改成 `bilibili`（与 `SKILL.md` 的 `name` 一致），例如：

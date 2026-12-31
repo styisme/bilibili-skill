@@ -5,6 +5,35 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.12.0] - 2026-12-31
+
+把开源客户端 PiliPlus（Flutter 版 B 站客户端）用到的接口扫了一遍，挑出能靠 web Cookie 直接跑的读接口补成命令。命令数 162 → 179，测试 107 → 111（子命令数量断言同步到 179）。
+
+### Added
+
+- `video-status <bvid|avid>`：当前账号对这支视频的赞/币/藏/关注状态（`x/web-interface/archive/relation`），需登录。
+- 番剧四条：`pgc-playurl --ep-id`（`pgc/player/web/v2/playurl`，只给 ep_id 会先反查 cid）、`pgc-status <season_id>`（追番状态与看到第几集）、`pgc-index-options`（索引筛选项有哪些可用值）、`pgc-reviews <media_id> [--type long]`（短评/长评列表，一条命令吃两个端点）。
+- `search-trending [--limit N]`：热搜榜（`x/v2/search/trending/ranking`）。
+- `history-search [关键词]`：在自己观看历史里搜（`x/web-interface/history/search`），需登录。
+- 直播五条：`live-playurl-v2`（`getRoomPlayInfo`，多协议多码率流 + `g_qn_desc`，WBI）、`live-danmu-info`（`getDanmuInfo`，弹幕服务器与 token，WBI）、`live-following`、`live-medals`、`live-rank`（贡献榜，WBI）、`live-guards`（舰队列表）。后四条走 `web-ucenter` / `general-interface` / `app-ucenter` 的 web 可用路径。
+- 消息两条：`msg-at`（@我的）、`msg-like`（收到的赞，`--detail <card_id>` 看谁点的赞），需登录。
+- `esports-match <cid>`（电竞赛事信息）、`bgm-recommend <music_id>`（投稿 BGM 推荐）。
+- `references/piliplus.md`：167 条补充端点清单（按域名分组、标调用次数、标已封装命令），并写清哪些刻意没收（app 签名域、登录链路、静态图、网页路由、写操作与内部埋点）。
+
+### Fixed
+
+- 番剧播放地址不带 `scene=normal`：这个参数会让 `pgc/player/web/v2/playurl` 回 `-400 请求错误`，网页端参数不能照抄。
+- `msg-like` 的 `counts` 字段有时是整数、有时是 `{count: n}`，两种都能解析，不再抛 `AttributeError`。
+
+### Tests
+
+- 新增 4 个离线用例：17 个新命令都已注册、`--stream-format` 不与全局 `--format` 撞名、`pgc-playurl` 缺 `--ep-id` 直接报错、`_like_count` 兼容整数与 `{count: n}` 两种 `counts`。
+
+### Notes
+
+- `live-danmu-info` 的 token 默认只输出长度，要全文得显式 `--show-token`。
+- 所有新命令都是读接口，不发写请求、不需要 csrf。
+
 ## [0.11.0] - 2026-12-14
 
 按真实账号完整跑通「投稿 → 过审 → 换封面 → 挂合集」链路后的修正。命令数不变（162），测试 101 → 107。

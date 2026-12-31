@@ -53,7 +53,7 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.11.0"
+VERSION = "0.12.0"
 
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
@@ -4680,6 +4680,483 @@ def cmd_live_danmaku_history(c: BiliClient, a) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- PiliPlus 收录的补充接口（2026-12-31）
+# 端点来源：github.com/bggRGjQaUbCoE/PiliPlus 的 lib/http/*.dart（只取其中的 B 站接口常量），
+# 逐个在仓库原有 477 条目录之外做了去重；这里只封装「web 端 + Cookie 就能跑」的读接口。
+
+
+def cmd_video_status(c: BiliClient, a) -> dict:
+    """当前账号对这支视频的赞/币/藏/关注状态（archive/relation，需登录）。"""
+    k, v = bvid_or_aid(a.id)
+    data, body = _get_data(c, f"{API}/x/web-interface/archive/relation", {k: v})
+    d = data or {}
+    out = compact({
+        "id": a.id,
+        "liked": bool(d.get("like")),
+        "disliked": bool(d.get("dislike")),
+        "coins": to_int(d.get("coin")),
+        "favorited": bool(d.get("favorite")),
+        "following_uploader": bool(d.get("attention")),
+        "faved_season": bool(d.get("season_fav")),
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def _ep_cid(c: BiliClient, ep_id: int) -> int:
+    """只给 ep_id 时，用番剧详情反查这一集的 cid。"""
+    body = c.get_json(f"{API}/pgc/view/web/season", {"ep_id": ep_id}, raw_response=True)
+    season = body.get("data") or body.get("result") or {}
+    for ep in (season.get("episodes") or []):
+        if to_int(ep.get("id") or ep.get("ep_id")) == to_int(ep_id):
+            return to_int(ep.get("cid"))
+    raise BiliError(-404, "拿不到 cid：ep_id 可能不对，或这一集已下架")
+
+
+def cmd_pgc_playurl(c: BiliClient, a) -> dict:
+    """番剧/影视播放地址（pgc/player/web/v2/playurl）；带登录态才有会员清晰度。"""
+    cid = a.cid or _ep_cid(c, a.ep_id)
+    # 注意：这个接口不认 scene=normal（会回 -400 请求错误），别照抄网页参数
+    params = {"ep_id": a.ep_id, "cid": cid, "qn": a.qn, "fnval": a.fnval,
+              "fnver": 0, "fourk": 1, "from_client": "BROWSER"}
+    if a.season_id:
+        params["season_id"] = a.season_id
+    body = c.get_json(f"{API}/pgc/player/web/v2/playurl", params, wbi=True, raw_response=True)
+    result = body.get("result") or body.get("data") or {}
+    d = result.get("video_info") or result
+    out = compact({
+        "ep_id": a.ep_id, "cid": cid,
+        "quality": d.get("quality"), "format": d.get("format"),
+        "accept_quality": d.get("accept_quality"), "accept_description": d.get("accept_description"),
+        "is_preview": d.get("is_preview"),
+        "duration": d.get("timelength"),
+        "duration_str": dur_str(to_int(d.get("timelength")) / 1000) if d.get("timelength") else None,
+    })
+    dash = d.get("dash") or {}
+    if dash:
+        out["video"] = [compact({
+            "id": x.get("id"), "codecs": x.get("codecs"), "width": x.get("width"),
+            "height": x.get("height"), "bandwidth": x.get("bandwidth"),
+            "url": x.get("baseUrl") or x.get("base_url"),
+        }) for x in (dash.get("video") or [])[:6]]
+        out["audio"] = [compact({
+            "id": x.get("id"), "bandwidth": x.get("bandwidth"),
+            "url": x.get("baseUrl") or x.get("base_url"),
+        }) for x in (dash.get("audio") or [])[:3]]
+    if d.get("durl"):
+        out["mp4"] = [compact({"order": x.get("order"), "length": x.get("length"), "url": x.get("url")})
+                      for x in d["durl"]]
+    prog = result.get("watch_progress") or {}
+    if prog:
+        out["progress"] = compact({
+            "last_ep_id": prog.get("last_ep_id"),
+            "last_time": prog.get("last_play_time") or prog.get("current_progress"),
+        })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_pgc_status(c: BiliClient, a) -> dict:
+    """我对某部番剧的追番状态与看到第几集（pgc/view/web/season/user/status）。"""
+    data, body = _get_data(c, f"{API}/pgc/view/web/season/user/status", {"season_id": a.season_id})
+    d = data or {}
+    prog = d.get("progress") or {}
+    fs = to_int(d.get("follow_status"))
+    out = compact({
+        "season_id": a.season_id,
+        "login": bool(d.get("login")),
+        "follow_status": d.get("follow_status"),
+        "follow_status_text": {0: "未追", 1: "想看", 2: "在看", 3: "看过"}.get(fs),
+        "last_ep_id": prog.get("last_ep_id"),
+        "last_ep_index": prog.get("last_ep_index"),
+        "last_time": prog.get("last_time"),
+        "vip": bool((d.get("vip_info") or {}).get("status")),
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_pgc_index_options(c: BiliClient, a) -> dict:
+    """番剧索引的筛选项（pgc/season/index/condition）：地区/年份/风格等可用取值。"""
+    params = {"season_type": a.season_type, "type": a.type}
+    if a.index_type is not None:
+        params["index_type"] = a.index_type
+    data, body = _get_data(c, f"{API}/pgc/season/index/condition", params)
+    d = data or {}
+    rows = []
+    for f in (d.get("filter") or []):
+        vals = [f"{v.get('name')}({v.get('keyword')})" for v in (f.get("values") or [])]
+        rows.append(compact({"field": f.get("field"), "name": f.get("name"),
+                             "count": len(vals), "values": vals[:40]}))
+    out = {"season_type": a.season_type, "count": len(rows), "filters": rows}
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_pgc_reviews(c: BiliClient, a) -> dict:
+    """番剧长评/短评列表（pgc/review/long|short/list）。"""
+    kind = "long" if a.type == "long" else "short"
+    params = {"media_id": a.media_id, "ps": a.ps, "sort": a.sort}
+    if a.cursor:
+        params["cursor"] = a.cursor
+    data, body = _get_data(c, f"{API}/pgc/review/{kind}/list", params)
+    d = data or {}
+    rows = []
+    for x in (d.get("list") or []):
+        au = x.get("author") or {}
+        rows.append(compact({
+            "review_id": x.get("review_id") or x.get("article_id"),
+            "user": au.get("uname"), "mid": au.get("mid"), "level": au.get("level"),
+            "score": x.get("score"),
+            "content": (clean_html(x.get("content")) or "")[:200],
+            "likes": (x.get("stat") or {}).get("likes"),
+            "time": x.get("ctime"), "time_str": ts_str(x.get("ctime")),
+            "progress": x.get("progress"),
+        }))
+    out = compact({
+        "media_id": a.media_id, "type": kind, "total": d.get("count"),
+        "count": len(rows[:a.limit]) if a.limit else len(rows),
+        "reviews": rows[:a.limit] if a.limit else rows,
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_search_trending(c: BiliClient, a) -> dict:
+    """热搜榜（v2/search/trending/ranking）。"""
+    data, body = _get_data(c, f"{API}/x/v2/search/trending/ranking", {"limit": a.limit})
+    d = data or {}
+    rows = [compact({
+        "position": x.get("position"), "keyword": x.get("keyword"),
+        "show_name": x.get("show_name"), "icon": x.get("icon"),
+        "hot_id": x.get("hot_id"),
+    }) for x in (d.get("list") or [])]
+    out = {"count": len(rows), "items": rows}
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_history_search(c: BiliClient, a) -> dict:
+    """在自己的观看历史里按关键词搜（web-interface/history/search，需登录）。"""
+    params = {"business": a.business, "pn": a.pn}
+    if a.keyword:
+        params["keyword"] = a.keyword
+    data, body = _get_data(c, f"{API}/x/web-interface/history/search", params)
+    d = data or {}
+    rows = []
+    for x in (d.get("list") or []):
+        h = x.get("history") or {}
+        rows.append(compact({
+            "title": x.get("title"), "bvid": h.get("bvid") or x.get("bvid"),
+            "author": x.get("author_name"), "mid": x.get("author_mid"),
+            "business": h.get("business"), "page": h.get("page"),
+            "progress": x.get("progress"), "duration": x.get("duration"),
+            "view_at": x.get("view_at"), "url": x.get("uri") or None,
+        }))
+    out = compact({
+        "keyword": a.keyword, "page": (d.get("page") or {}).get("pn"),
+        "total": (d.get("page") or {}).get("total"), "has_more": d.get("has_more"),
+        "count": len(rows[:a.limit]) if a.limit else len(rows),
+        "items": rows[:a.limit] if a.limit else rows,
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_live_playurl_v2(c: BiliClient, a) -> dict:
+    """直播间多协议流地址（xlive/web-room/v2/index/getRoomPlayInfo，WBI）。"""
+    params = {"room_id": a.room_id, "protocol": a.protocol, "format": a.stream_format, "codec": a.codec,
+              "qn": a.qn, "platform": "web", "ptype": 8, "dolby": 5, "panorama": 1,
+              "web_location": 444.8}
+    if a.audio_only:
+        params["only_audio"] = 1
+    data, body = _get_data(c, f"{LIVE_API}/xlive/web-room/v2/index/getRoomPlayInfo", params, wbi=True)
+    d = data or {}
+    pl = ((d.get("playurl_info") or {}).get("playurl") or {})
+    streams = []
+    for s in (pl.get("stream") or []):
+        for f in (s.get("format") or []):
+            for cd in (f.get("codec") or []):
+                base = cd.get("base_url") or ""
+                for ui in (cd.get("url_info") or [])[:a.hosts]:
+                    host = (ui.get("host") or "").rstrip("/")
+                    streams.append(compact({
+                        "protocol": s.get("protocol_name"), "format": f.get("format_name"),
+                        "codec": cd.get("codec_name"), "qn": cd.get("current_qn"),
+                        "accept_qn": cd.get("accept_qn"), "host": host,
+                        "url": f"{host}{base}{ui.get('extra') or ''}",
+                    }))
+    out = compact({
+        "room_id": d.get("room_id") or a.room_id,
+        "short_id": d.get("short_id"), "uid": d.get("uid"),
+        "live_status": d.get("live_status"),
+        "live_status_text": {0: "未开播", 1: "直播中", 2: "轮播中"}.get(to_int(d.get("live_status"))),
+        "qn_desc": [compact({"qn": x.get("qn"), "desc": x.get("desc")})
+                    for x in (pl.get("g_qn_desc") or [])],
+        "count": len(streams),
+        "streams": streams[:a.limit] if a.limit else streams,
+    })
+    if a.raw:
+        out["raw"] = d.get("playurl_info") or d
+    return out
+
+
+def cmd_live_danmu_info(c: BiliClient, a) -> dict:
+    """直播间弹幕服务器与鉴权 token（xlive/web-room/v1/index/getDanmuInfo，WBI）。"""
+    data, body = _get_data(c, f"{LIVE_API}/xlive/web-room/v1/index/getDanmuInfo",
+                           {"id": a.room_id, "web_location": 444.8}, wbi=True)
+    d = data or {}
+    token = d.get("token") or ""
+    out = compact({
+        "room_id": a.room_id,
+        "business_id": d.get("business_id"),
+        "max_delay": d.get("max_delay"),
+        "token_len": len(token),
+        "hosts": [compact({"host": h.get("host"), "ws_port": h.get("ws_port"),
+                           "wss_port": h.get("wss_port"), "port": h.get("port")})
+                  for h in (d.get("host_list") or [])],
+    })
+    # token 是按登录态签发的短期凭证，默认不打印，需要自建弹幕客户端时再显式打开
+    if getattr(a, "show_token", False):
+        out["token"] = token
+    else:
+        out["token_note"] = "token 默认不输出；需要时加 --show-token"
+    return out
+
+
+def cmd_live_following(c: BiliClient, a) -> dict:
+    """我关注的直播间（xlive/web-ucenter/user/following，需登录）。"""
+    data, body = _get_data(c, f"{LIVE_API}/xlive/web-ucenter/user/following",
+                           {"page": a.page, "page_size": a.page_size,
+                            "ignoreRecord": 1, "hit_ab": "true"})
+    d = data or {}
+    rows = [compact({
+        "room_id": x.get("roomid"), "uid": x.get("uid"), "uname": x.get("uname"),
+        "title": x.get("title"), "area": x.get("area_name_v2") or x.get("area_name"),
+        "live_status": x.get("live_status"),
+        "url": f"https://live.bilibili.com/{x.get('roomid')}" if x.get("roomid") else None,
+    }) for x in (d.get("list") or [])]
+    out = compact({"page": a.page, "page_size": d.get("pageSize"),
+                   "total_page": d.get("totalPage"), "count": len(rows), "rooms": rows})
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_live_medals(c: BiliClient, a) -> dict:
+    """粉丝勋章墙（xlive/web-ucenter/user/MedalWall），默认查当前登录账号。"""
+    mid = a.mid or _self_mid(c)
+    data, body = _get_data(c, f"{LIVE_API}/xlive/web-ucenter/user/MedalWall", {"target_id": mid})
+    d = data or {}
+    rows = []
+    for x in (d.get("list") or []):
+        um = x.get("uinfo_medal") or {}
+        rows.append(compact({
+            "target_name": x.get("target_name"), "ruid": um.get("ruid") or x.get("target_id"),
+            "medal": um.get("name"), "level": um.get("level"),
+            "wearing": bool((x.get("medal_info") or {}).get("wearing_status")),
+            "live_status": x.get("live_status"),
+            "link": x.get("link"),
+        }))
+    out = compact({"mid": mid, "total": d.get("count"), "count": len(rows),
+                   "medals": rows[:a.limit] if a.limit else rows})
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def _room_owner(c: BiliClient, room_id: int) -> int:
+    """直播间号 → 主播 uid（贡献榜/舰队列表都要 ruid）。"""
+    info = c.get_json(f"{LIVE_API}/room/v1/Room/get_info", {"room_id": room_id}).get("data") or {}
+    uid = to_int(info.get("uid"))
+    if not uid:
+        raise BiliError(-404, f"拿不到直播间 {room_id} 的主播 uid，请用 --ruid 指定")
+    return uid
+
+
+_RANK_TYPE = {"online": "contribution_rank", "today": "today_rank",
+              "week": "current_week_rank", "month": "current_month_rank"}
+
+
+def cmd_live_rank(c: BiliClient, a) -> dict:
+    """直播间贡献榜（xlive/general-interface/v1/rank/queryContributionRank，WBI）。"""
+    ruid = a.ruid or _room_owner(c, a.room_id)
+    params = {"ruid": ruid, "room_id": a.room_id, "page": a.page, "page_size": a.page_size,
+              "type": a.type, "switch": _RANK_TYPE.get(a.type, "contribution_rank"),
+              "platform": "web", "web_location": 444.8}
+    data, body = _get_data(c, f"{LIVE_API}/xlive/general-interface/v1/rank/queryContributionRank",
+                           params, wbi=True)
+    d = data or {}
+    rows = [compact({
+        "rank": x.get("rank"), "uid": x.get("uid"), "name": x.get("name"),
+        "score": x.get("score"), "guard_level": (x.get("medal_info") or {}).get("guard_level"),
+        "medal": (x.get("medal_info") or {}).get("medal_name"),
+        "medal_level": (x.get("medal_info") or {}).get("level"),
+    }) for x in (d.get("item") or [])]
+    own = d.get("own_info") or {}
+    out = compact({
+        "room_id": a.room_id, "ruid": ruid, "type": a.type, "total": d.get("count"),
+        "count": len(rows), "rank": rows,
+        "me": compact({"rank": own.get("rank"), "rank_text": own.get("rank_text"),
+                       "score": own.get("score")}) if own else None,
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_live_guards(c: BiliClient, a) -> dict:
+    """直播间舰长/提督/总督列表（xlive/app-ucenter/v1/guard/MainGuardCardAll）。"""
+    ruid = a.ruid or _room_owner(c, a.room_id)
+    data, body = _get_data(c, f"{LIVE_API}/xlive/app-ucenter/v1/guard/MainGuardCardAll",
+                           {"page": a.page, "page_size": a.page_size, "ruid": ruid})
+    d = data or {}
+    rows = [compact({"uid": x.get("uid"), "username": x.get("username"),
+                     "guard_level": x.get("guard_level"), "face": x.get("face")})
+            for x in (d.get("guard_top_list") or [])]
+    out = compact({"room_id": a.room_id, "ruid": ruid, "total": d.get("total_count"),
+                   "has_more": bool(d.get("has_more")), "count": len(rows), "guards": rows})
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_msg_at(c: BiliClient, a) -> dict:
+    """@我的（x/msgfeed/at，需登录）。"""
+    params = {"platform": "web", "mobi_app": "web", "build": 0, "web_location": 333.40164}
+    if a.cursor:
+        params["id"] = a.cursor
+    if a.cursor_time:
+        params["at_time"] = a.cursor_time
+    data, body = _get_data(c, f"{API}/x/msgfeed/at", params)
+    d = data or {}
+    cur = d.get("cursor") or {}
+    rows = []
+    for x in (d.get("items") or []):
+        u = x.get("user") or {}
+        it = x.get("item") or {}
+        rows.append(compact({
+            "id": x.get("id"), "user": u.get("nickname"), "mid": u.get("mid"),
+            "type": it.get("type"), "business": it.get("business"),
+            "title": it.get("title"), "url": it.get("uri") or it.get("native_uri"),
+            "time": x.get("at_time"), "time_str": ts_str(x.get("at_time")),
+        }))
+    out = compact({
+        "count": len(rows[:a.limit]) if a.limit else len(rows),
+        "items": rows[:a.limit] if a.limit else rows,
+        "next": compact({"id": cur.get("id"), "time": cur.get("time"), "is_end": cur.get("is_end")}),
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def _like_count(item: dict, users: list) -> int:
+    """「收到的赞」里 counts 有时是 int、有时是 {count: n}。"""
+    raw_counts = item.get("counts")
+    if isinstance(raw_counts, dict):
+        return to_int(raw_counts.get("count")) or len(users)
+    if isinstance(raw_counts, int):
+        return raw_counts
+    return len(users)
+
+
+def cmd_msg_like(c: BiliClient, a) -> dict:
+    """收到的赞（x/msgfeed/like；--detail <card_id> 看谁点的赞）。"""
+    if a.detail:
+        params = {"card_id": a.detail, "pn": a.pn, "platform": "web", "build": 0,
+                  "mobi_app": "web", "web_location": 333.40164}
+        if a.last_mid:
+            params["last_mid"] = a.last_mid
+        data, body = _get_data(c, f"{API}/x/msgfeed/like_detail", params)
+        d = data or {}
+        users = [compact({"mid": u.get("mid"), "name": u.get("nickname"), "follow": u.get("follow")})
+                 for u in (d.get("users") or d.get("list") or [])]
+        out = compact({"card_id": a.detail, "count": len(users),
+                       "users": users[:a.limit] if a.limit else users})
+        if a.raw:
+            out["raw"] = d
+        return out
+    params = {"platform": "web", "mobi_app": "web", "build": 0, "web_location": 333.40164}
+    if a.cursor:
+        params["id"] = a.cursor
+    if a.cursor_time:
+        params["like_time"] = a.cursor_time
+    data, body = _get_data(c, f"{API}/x/msgfeed/like", params)
+    d = data or {}
+    total = d.get("total") or d
+    cur = total.get("cursor") or {}
+    rows = []
+    for x in (total.get("items") or []):
+        it = x.get("item") or {}
+        users = x.get("users") or []
+        rows.append(compact({
+            "id": x.get("id"),
+            "users": [u.get("nickname") for u in users[:5]],
+            "count": _like_count(x, users),
+            "title": it.get("title"), "business": it.get("business"),
+            "url": it.get("uri") or it.get("native_uri"),
+            "time": x.get("like_time"), "time_str": ts_str(x.get("like_time")),
+        }))
+    out = compact({
+        "count": len(rows[:a.limit]) if a.limit else len(rows),
+        "items": rows[:a.limit] if a.limit else rows,
+        "next": compact({"id": cur.get("id"), "time": cur.get("time"), "is_end": cur.get("is_end")}),
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_esports_match(c: BiliClient, a) -> dict:
+    """电竞赛事信息（x/esports/match/info）。"""
+    data, body = _get_data(c, f"{API}/x/esports/match/info", {"cid": a.cid, "platform": a.platform})
+    d = data or {}
+    ct = d.get("contest") or d
+    home = ct.get("home_team") or {}
+    away = ct.get("away_team") or {}
+    season = ct.get("season") or {}
+    out = compact({
+        "id": ct.get("id"), "title": ct.get("title"), "stage": ct.get("game_stage"),
+        "season": season.get("title"), "season_id": season.get("id"),
+        "start": ct.get("stime"), "start_str": ts_str(ct.get("stime")),
+        "home": home.get("name") or home.get("title"), "home_score": ct.get("home_score"),
+        "away": away.get("name") or away.get("title"), "away_score": ct.get("away_score"),
+        "status": ct.get("status"),
+        "aid": ct.get("aid"), "bvid": ct.get("bvid") or None,
+        "live_room": ct.get("live_room"),
+        "collection": ct.get("collection"),
+    })
+    if a.raw:
+        out["raw"] = ct
+    return out
+
+
+def cmd_bgm_recommend(c: BiliClient, a) -> dict:
+    """投稿时可用的 BGM 推荐（x/copyright-music-publicity/bgm/recommend_list）。"""
+    data, body = _get_data(c, f"{API}/x/copyright-music-publicity/bgm/recommend_list",
+                           {"music_id": a.music_id})
+    d = data or {}
+    rows = []
+    for x in (d.get("list") or [])[:a.limit]:
+        rows.append(compact({
+            "music_id": x.get("music_id"), "title": x.get("music_title") or x.get("title"),
+            "author": x.get("author_name") or x.get("author"),
+            "duration": x.get("duration"), "tags": x.get("tags"),
+        }))
+    out = {"music_id": a.music_id, "count": len(rows), "items": rows}
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
 def cmd_article_info(c: BiliClient, a) -> dict:
     data, body = _get_data(c, f"{API}/x/article/viewinfo", {"id": a.id})
     d = data or {}
@@ -5725,6 +6202,100 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--detail", action="store_true", help="附带参数名与是否必填")
     sp.add_argument("--all", action="store_true", help="包含文档里已失效的接口")
     sp.add_argument("--limit", type=int, default=0, help="只返回前 N 条，0=全部")
+
+    # ---- PiliPlus 收录的补充接口（2026-12-31）
+    sp = add("video-status", "我对这支视频的赞/币/藏/关注状态（archive/relation，需登录）", cmd_video_status)
+    sp.add_argument("id", help="bvid / avid / 视频链接")
+
+    sp = add("pgc-playurl", "番剧/影视播放地址（pgc/player/web/v2/playurl）", cmd_pgc_playurl)
+    sp.add_argument("--ep-id", type=int, required=True, help="分集 ep_id")
+    sp.add_argument("--cid", type=int, help="该集 cid，不填就按 ep_id 反查")
+    sp.add_argument("--season-id", type=int, help="可选，传了会更准")
+    sp.add_argument("--qn", type=int, default=80, help="清晰度：80=1080P 112=1080P+ 120=4K")
+    sp.add_argument("--fnval", type=int, default=4048, help="视频流格式，默认 4048(DASH 全特性)")
+
+    sp = add("pgc-status", "我对某部番剧的追番状态（pgc/view/web/season/user/status）", cmd_pgc_status)
+    sp.add_argument("season_id", type=int)
+
+    sp = add("pgc-index-options", "番剧索引筛选项：地区/年份/风格可取哪些值", cmd_pgc_index_options)
+    sp.add_argument("--season-type", type=int, default=1,
+                    help="1=番剧 2=电影 3=纪录片 4=国创 5=电视剧 7=综艺")
+    sp.add_argument("--type", type=int, default=0, help="0=全部 1=正片 2=电影 3=其他")
+    sp.add_argument("--index-type", type=int, help="可选，番剧索引的子类型")
+
+    sp = add("pgc-reviews", "番剧长评/短评列表（pgc/review/long|short/list）", cmd_pgc_reviews)
+    sp.add_argument("media_id", type=int, help="番剧 media_id（pgc/view/web/season 的 data.media_id）")
+    sp.add_argument("--type", choices=("short", "long"), default="short")
+    sp.add_argument("--sort", type=int, default=0, help="0=按时间 1=按热度")
+    sp.add_argument("--ps", type=int, default=20, help="每页条数")
+    sp.add_argument("--cursor", help="翻页游标")
+    sp.add_argument("--limit", type=int, default=0, help="只输出前 N 条，0=全部")
+
+    sp = add("search-trending", "热搜榜（v2/search/trending/ranking）", cmd_search_trending)
+    sp.add_argument("--limit", type=int, default=20, help="要几条，默认 20")
+
+    sp = add("history-search", "在我的观看历史里搜关键词（history/search，需登录）", cmd_history_search)
+    sp.add_argument("keyword", nargs="?", help="关键词，不填则按时间倒序列出")
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--business", default="all", help="all/archive/live/pgc 等")
+    sp.add_argument("--limit", type=int, default=0)
+
+    sp = add("live-playurl-v2", "直播多协议流地址（getRoomPlayInfo，WBI）", cmd_live_playurl_v2)
+    sp.add_argument("room_id", type=int)
+    sp.add_argument("--qn", type=int, default=10000, help="10000=原画 400=蓝光 250=超清")
+    sp.add_argument("--protocol", default="0,1", help="0=flv 1=hls")
+    sp.add_argument("--stream-format", dest="stream_format", default="0,1,2",
+                    help="流封装：0=flv 1=ts 2=fmp4，逗号分隔")
+    sp.add_argument("--codec", default="0,1", help="0=avc 1=hevc")
+    sp.add_argument("--hosts", type=int, default=1, help="每个流取几个备用 host，默认 1")
+    sp.add_argument("--audio-only", action="store_true")
+    sp.add_argument("--limit", type=int, default=0, help="最多输出几条流")
+
+    sp = add("live-danmu-info", "直播间弹幕服务器与鉴权（getDanmuInfo，WBI）", cmd_live_danmu_info)
+    sp.add_argument("room_id", type=int)
+    sp.add_argument("--show-token", action="store_true", help="打印 token（默认只给长度）")
+
+    sp = add("live-following", "我关注的直播间（web-ucenter/user/following，需登录）", cmd_live_following)
+    sp.add_argument("--page", type=int, default=1)
+    sp.add_argument("--page-size", type=int, default=9)
+
+    sp = add("live-medals", "粉丝勋章墙（web-ucenter/user/MedalWall）", cmd_live_medals)
+    sp.add_argument("--mid", type=int, help="查谁的勋章墙，默认当前登录账号")
+    sp.add_argument("--limit", type=int, default=0)
+
+    sp = add("live-rank", "直播间贡献榜（rank/queryContributionRank，WBI）", cmd_live_rank)
+    sp.add_argument("room_id", type=int)
+    sp.add_argument("--ruid", type=int, help="主播 uid，不填按房间号反查")
+    sp.add_argument("--type", choices=("online", "today", "week", "month"), default="online")
+    sp.add_argument("--page", type=int, default=1)
+    sp.add_argument("--page-size", type=int, default=20)
+
+    sp = add("live-guards", "直播间舰长/提督列表（guard/MainGuardCardAll）", cmd_live_guards)
+    sp.add_argument("room_id", type=int)
+    sp.add_argument("--ruid", type=int, help="主播 uid，不填按房间号反查")
+    sp.add_argument("--page", type=int, default=1)
+    sp.add_argument("--page-size", type=int, default=20)
+
+    sp = add("msg-at", "@我的（msgfeed/at，需登录）", cmd_msg_at)
+    sp.add_argument("--cursor", type=int, help="上一页 next.id")
+    sp.add_argument("--cursor-time", type=int, help="上一页 next.time")
+    sp.add_argument("--limit", type=int, default=0)
+
+    sp = add("msg-like", "收到的赞；--detail 看某条动态谁点的赞（需登录）", cmd_msg_like)
+    sp.add_argument("--detail", help="card_id：查这条的点赞用户列表")
+    sp.add_argument("--pn", type=int, default=1)
+    sp.add_argument("--last-mid", type=int, help="--detail 翻页用")
+    sp.add_argument("--cursor", type=int)
+    sp.add_argument("--cursor-time", type=int)
+    sp.add_argument("--limit", type=int, default=0)
+
+    sp = add("esports-match", "电竞赛事信息（esports/match/info）", cmd_esports_match)
+    sp.add_argument("cid", type=int, help="赛事 contest id")
+    sp.add_argument("--platform", type=int, default=2)
+
+    sp = add("bgm-recommend", "投稿 BGM 推荐（copyright-music-publicity/bgm/recommend_list）", cmd_bgm_recommend)
+    sp.add_argument("music_id", help="曲目 music_id，如 MA0000000000 形式")
+    sp.add_argument("--limit", type=int, default=20)
 
     sp = add("api", "按文档 slug 调用接口（GET 直接发，POST 默认 dry-run）", cmd_api)
     sp.add_argument("slug", help="api-list 里的 slug，如 x-space-top-arc")

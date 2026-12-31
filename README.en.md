@@ -19,7 +19,7 @@ An unofficial bilibili CLI plus Agent Skill: query public data with one command,
 
 ## Features
 
-- **162 subcommands**: 73 public-data, 80 Creator Center (67 read / 13 write), 8 auth, 1 raw passthrough.
+- **179 subcommands**: 90 public/personal-data (7 need login), 80 Creator Center (67 read / 13 write), 8 auth, 1 raw passthrough.
 - **Only `requests`**: WBI signing, `buvid3` bootstrap and layered cookie loading are built in — no third-party signing library.
 - **Multiple accounts**: `--cookie-file` selects both the source and the destination, so accounts never overwrite each other.
 - **Safe writes**: every write command is dry-run by default (prints method / URL / params with `csrf` masked); add `--yes` to actually send.
@@ -96,9 +96,9 @@ How the plugin package maps to this repo (as of plugin v1.0.1, uploaded 2026-12-
 | --- | --- | --- |
 | `scripts/bili.py` | `0.11.0` | `0.11.0` |
 | `SKILL.md` | plugin-adapted: `name: bilibili-data`, plus `metadata.display_name` / `icon`, two extra sections ("首次使用", "执行边界"), cookie paths moved to the home directory | `name: bilibili`, no `metadata` block |
-| `references/` (`api-catalog` `auth` `creator` `endpoints` `fields` `upstream`) | identical to the repo | same |
+| `references/` (`api-catalog` `auth` `creator` `endpoints` `fields` `piliplus` `upstream`) | identical to the repo | same |
 | Default login-state location | `~/.bilibili-skill/cookie.txt` | `scripts/bili_cookie.txt` (override with `--cookie-file`) |
-| Commands | 162 subcommands | 162 subcommands |
+| Commands | 179 subcommands | 179 subcommands |
 | `tests/`, `CHANGELOG.md`, `README` | not shipped | present |
 
 The plugin is a **packaged snapshot**: code changes in the repo do not propagate automatically — re-upload the plugin and the link starts serving the new build. Conversely, editing the script inside the plugin directory only changes your local copy, not the repo.
@@ -178,7 +178,7 @@ python -X utf8 scripts/bili.py api x-dynamic-feed-dyn-thumb --param dyn_id=123  
 python -X utf8 scripts/bili.py api x-dynamic-feed-dyn-thumb --param dyn_id=123 --yes    # send
 ```
 
-The full list is in [`references/api-catalog.md`](references/api-catalog.md). Eight endpoints marked deprecated are listed but refused; POST endpoints are dry-run unless `--yes` is passed.
+The full list is in [`references/api-catalog.md`](references/api-catalog.md); the 167 extra endpoints found in the PiliPlus client are in [`references/piliplus.md`](references/piliplus.md). Eight endpoints marked deprecated are listed but refused; POST endpoints are dry-run unless `--yes` is passed.
 
 ## Credentials
 
@@ -200,13 +200,14 @@ The full list is in [`references/api-catalog.md`](references/api-catalog.md). Ei
 
 ```
 SKILL.md                 # Agent entry point: when to use, how to call, pitfalls
-scripts/bili.py          # the only executable, 162 subcommands
+scripts/bili.py          # the only executable, 179 subcommands
 references/
   auth.md                # login: import / QR / credential rules
   endpoints.md           # public + Creator Center endpoint tables
   fields.md              # common response fields
   creator.md             # Creator Center details and write-test findings
   upstream.md            # upstream doc sources and trade-offs
+  piliplus.md            # extra endpoints found in the PiliPlus client (167)
 ```
 
 ## AI involvement and guidelines
@@ -221,7 +222,7 @@ This project follows [styisme/ai-development-guidelines](https://github.com/styi
 
 The version lives in exactly two places: the top of `CHANGELOG.md` and `VERSION` in `scripts/bili.py`; CI fails if they disagree.
 
-- `ci.yml` runs on every push and PR: version check, `py_compile`, `--version`, `--help`, subcommand count (162), `SKILL.md` frontmatter, and a check that no session files are tracked. It also runs offline unit tests on Python 3.9–3.13 plus Windows 3.12, and verifies `pip install .` exposes a working `bili` command. It never calls bilibili.
+- `ci.yml` runs on every push and PR: version check, `py_compile`, `--version`, `--help`, subcommand count (179), `SKILL.md` frontmatter, and a check that no session files are tracked. It also runs offline unit tests on Python 3.9–3.13 plus Windows 3.12, and verifies `pip install .` exposes a working `bili` command. It never calls bilibili.
 - `release.yml` runs only when `CHANGELOG.md` changes or on manual dispatch. It reads the first version heading, skips if a release with that tag already exists, otherwise zips the whitelist of files into `bilibili-skill-<version>.zip`, extracts the matching CHANGELOG section as release notes, and creates the Release.
 
 Before committing:

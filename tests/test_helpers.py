@@ -252,7 +252,7 @@ class CliSurfaceTest(unittest.TestCase):
     def test_subcommand_count(self):
         parser = bili.build_parser()
         # argparse 私有结构，只在测试里摸一次；数量变了说明命令表被误改
-        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 162)
+        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 179)
 
 
 class RelationHistoryTest(unittest.TestCase):
@@ -900,3 +900,39 @@ class CreatorEditWriteTest(unittest.TestCase):
         self.assertTrue(out["dry_run"])
         self.assertIn("cover/up", out["step1"]["url"])
         self.assertIn("/x/vu/web/edit", out["step2"]["url"])
+
+
+class PiliPlusCommandsTest(unittest.TestCase):
+    """2026-12-31 从 PiliPlus 收录的补充命令：只测参数面与纯函数，不联网。"""
+
+    def test_new_commands_registered(self):
+        parser = bili.build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        for name in ("video-status", "pgc-playurl", "pgc-status", "pgc-index-options",
+                     "pgc-reviews", "search-trending", "history-search", "live-playurl-v2",
+                     "live-danmu-info", "live-following", "live-medals", "live-rank",
+                     "live-guards", "msg-at", "msg-like", "esports-match", "bgm-recommend"):
+            self.assertIn(name, choices)
+
+    def test_stream_format_does_not_shadow_global_format(self):
+        # 子命令的 --stream-format 不能和全局 --format 撞名，撞了输出会退化成表格
+        parser = bili.build_parser()
+        args = parser.parse_args(["live-playurl-v2", "1", "--stream-format", "0,1"])
+        self.assertEqual(args.stream_format, "0,1")
+        self.assertEqual(args.format, "json")
+
+    def test_pgc_playurl_required_ep_id(self):
+        parser = bili.build_parser()
+        with self.assertRaises(SystemExit):
+            parser.parse_args(["pgc-playurl"])
+
+    def test_like_count_accepts_int_and_dict(self):
+        self.assertEqual(bili._like_count({"counts": 7}, []), 7)
+        self.assertEqual(bili._like_count({"counts": {"count": 9}}, []), 9)
+        self.assertEqual(bili._like_count({}, [{"mid": 1}, {"mid": 2}]), 2)
+        # 整数就按服务端给的算，哪怕和 users 条数不一致
+        self.assertEqual(bili._like_count({"counts": 0}, [{"mid": 1}]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

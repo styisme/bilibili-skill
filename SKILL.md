@@ -265,6 +265,51 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" api <slug> --form k=v --form k2=v2 
 - 文档参数表里常混入 `w_rid`、`x-bili-*` 等 header/签名参数，`api` 不硬校验“必要参数”，缺什么让服务端报
 - 全量清单：[`references/api-catalog.md`](references/api-catalog.md)
 
+## 账号状态 / 消息 / 热搜 / 直播补充 / 赛事（PiliPlus 收录）
+
+这 17 个命令是从开源客户端 PiliPlus 的接口清单里挑出来补进来的读接口，全部只发 GET。带「需登录」的要挂 `--cookie-file`，其余匿名可用。
+
+```bash
+# 我对某支视频的赞/币/藏/关注状态（需登录；返回 liked/coins/favorited/following_uploader）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" video-status BV1xx411c7mD --cookie-file ~/.bilibili-skill/cookie.txt
+
+# 番剧：播放地址（带登录态才有会员清晰度）、我的追番进度、索引筛选项、长评短评
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" pgc-playurl --ep-id 9401130 --qn 80 --fnval 4048 --cookie-file ~/.bilibili-skill/cookie.txt
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" pgc-status 33378 --cookie-file ~/.bilibili-skill/cookie.txt
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" pgc-index-options --season-type 1
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" pgc-reviews 28228775 --limit 5
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" pgc-reviews 28228775 --type long --sort 1
+
+# 热搜榜 / 在我自己的观看历史里搜（需登录）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" search-trending --limit 10
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" history-search 翻唱 --limit 10 --cookie-file ~/.bilibili-skill/cookie.txt
+
+# 直播：多协议流、弹幕服务器、我关注的直播间、勋章墙、贡献榜、舰队
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-playurl-v2 22625025 --qn 10000 --limit 3
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-danmu-info 22625025
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-following --page-size 9 --cookie-file ~/.bilibili-skill/cookie.txt
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-medals --limit 20 --cookie-file ~/.bilibili-skill/cookie.txt
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-rank 22625025 --type today --page-size 20
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" live-guards 22625025 --page-size 20
+
+# 消息：@我的 / 收到的赞（需登录）；--detail <card_id> 看某条动态是谁点的赞
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" msg-at --limit 20 --cookie-file ~/.bilibili-skill/cookie.txt
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" msg-like --limit 20 --cookie-file ~/.bilibili-skill/cookie.txt
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" msg-like --detail 1226684997476359 --cookie-file ~/.bilibili-skill/cookie.txt
+
+# 电竞赛事 / 投稿 BGM 推荐
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" esports-match 1
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" bgm-recommend MA0000000000 --limit 10
+```
+
+几个要留意的点：
+
+- `pgc-playurl` 只给 `--ep-id` 时会先反查 cid；`from_client=BROWSER` 可以带，但 **`scene=normal` 会让接口回 `-400`**，已经去掉。
+- `live-playurl-v2` 的 `--stream-format` 是流的封装（0=flv 1=ts 2=fmp4），不要和全局 `--format`（输出格式）混。
+- `live-rank` / `live-guards` 不给 `--ruid` 时会按房间号反查主播 uid；小房间的贡献榜可能返回空列表，不是报错。
+- `live-danmu-info` 的 token 是按登录态签发的短期凭证，默认只打长度，需要时加 `--show-token`；直播流地址有时效和地区限制，拿到就用。
+- 更多 PiliPlus 端点（共 167 条补充，未封装的走 `raw` 透传）：[`references/piliplus.md`](references/piliplus.md)
+
 ## 下载 / 报告 / 转录 / 缓存 / 批量
 
 ```bash
@@ -600,6 +645,24 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `creator-tag-check <tag>` | 标签可用性 | — |
 | `creator-desc-format` | 简介模板规则 | `--tid` `--copyright` |
 | `creator-tids` | 新版分区 ID 列表 | — |
+| **PiliPlus 补充（17）** | | 需登录的标在作用里 |
+| `video-status <id>` | 我对视频的赞/币/藏/关注（需登录） | — |
+| `pgc-playurl` | 番剧播放地址 | `--ep-id` `--cid` `--qn` `--fnval` |
+| `pgc-status <season_id>` | 我的追番状态（需登录） | — |
+| `pgc-index-options` | 番剧索引筛选项 | `--season-type` `--type` |
+| `pgc-reviews <media_id>` | 番剧短评/长评 | `--type` `--sort` `--ps` `--cursor` `--limit` |
+| `search-trending` | 热搜榜 | `--limit` |
+| `history-search [关键词]` | 观看历史内搜索（需登录） | `--pn` `--business` `--limit` |
+| `live-playurl-v2 <room_id>` | 直播多协议流 | `--qn` `--protocol` `--stream-format` `--codec` `--hosts` `--audio-only` |
+| `live-danmu-info <room_id>` | 弹幕服务器与 token | `--show-token` |
+| `live-following` | 我关注的直播间（需登录） | `--page` `--page-size` |
+| `live-medals` | 粉丝勋章墙（需登录） | `--mid` `--limit` |
+| `live-rank <room_id>` | 贡献榜 | `--ruid` `--type` `--page` `--page-size` |
+| `live-guards <room_id>` | 舰队列表 | `--ruid` `--page` `--page-size` |
+| `msg-at` | @我的（需登录） | `--cursor` `--cursor-time` `--limit` |
+| `msg-like` | 收到的赞（需登录） | `--detail` `--pn` `--limit` |
+| `esports-match <cid>` | 电竞赛事信息 | `--platform` |
+| `bgm-recommend <music_id>` | 投稿 BGM 推荐 | `--limit` |
 | **创作中心·写（默认 dry-run）** | | 加 `--yes` 才发送 |
 | `creator-season-create` | 创建合集 | `--title` `--desc` `--cover` |
 | `creator-season-edit` | 编辑合集 | `--season-id` `--title` `--desc` `--cover` |
@@ -695,4 +758,5 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" raw https://api.bilibili.com/x/xxx 
 - `references/fields.md`：视频/用户/评论/搜索/直播/番剧/动态的核心字段、评论区类型码、清晰度与格式码、分区 tid。
 - `references/auth.md`：WBI 签名算法（含重排表）、buvid3/4、Cookie 字段、公共错误码。
 - `references/creator.md`：创作中心 38 个接口的参数/返回/踩坑、上传五段链路、类型码与实测结论。
+- `references/piliplus.md`：从 PiliPlus 源码扫出来的 167 条补充端点（18 条已封装成命令，其余用 `raw` 透传），含参数与踩坑。
 - `references/upstream.md`：上游来源说明——实际参考 `inkn/bilibili-API`（原 `SocialSisterYi/bilibili-API-collect` 已关停删档），在线查文档走 fork 的 `docs/`。

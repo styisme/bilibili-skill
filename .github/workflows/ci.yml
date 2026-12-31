@@ -65,9 +65,16 @@ jobs:
           spec.loader.exec_module(mod)
           parser = mod.build_parser()
           sub = parser._subparsers._group_actions[0].choices
-          if len(sub) != 162:
-              sys.exit(f'子命令数量应为 162，实际 {len(sub)}')
-          print(f'subcommands {len(sub)} OK')
+          # 下限守住历史基线，避免命令被误删
+          if len(sub) < 162:
+              sys.exit(f'子命令数量不应少于 162，实际 {len(sub)}')
+          # PiliPlus 端点目录必须全部注册上（防止 import 静默失败导致批量丢失）
+          missing = [e['cmd'] for e in mod._PP_ENDPOINTS if e['cmd'] not in sub]
+          if missing:
+              sys.exit(f'PiliPlus 命令缺失 {len(missing)} 个：{missing[:5]}')
+          if not mod._PP_ENDPOINTS:
+              sys.exit('PiliPlus 端点目录未加载（scripts/piliplus_catalog.py）')
+          print(f'subcommands {len(sub)} OK, piliplus {len(mod._PP_ENDPOINTS)}')
           PY
 
       - name: Skill frontmatter

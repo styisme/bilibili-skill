@@ -53,7 +53,7 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.16.0"
+VERSION = "0.16.1"
 def _load_pp_catalog():
     """按文件位置加载 PiliPlus 端点目录，不依赖脚本目录在 sys.path 里。"""
     here = os.path.dirname(os.path.abspath(__file__))

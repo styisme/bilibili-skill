@@ -5,6 +5,13 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.16.1] - 2026-12-31
+
+### Fixed
+
+- `pyproject.toml` 的 `py-modules` 补上 `piliplus_catalog`：以前 `pip install` 装的包里没有这个模块，`pp-*` 的 137 条命令会静默消失（只剩 194 条）。装好后实测 331 条、137 个端点齐全。
+- CI 的 `CLI smoke` 不再写死子命令数：改成「不少于 162」的下限 + 「`piliplus_catalog` 里每一条都注册上」的两条断言，以后加命令不用再改 workflow，而导入静默失败这种真问题仍然会被抓住。
+
 ## [0.16.0] - 2026-12-31
 
 ### Added

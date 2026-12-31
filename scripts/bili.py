@@ -53,7 +53,14 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.14.0"
+VERSION = "0.15.0"
+try:  # PiliPlus 补充端点目录（自动生成，见 scripts/build_piliplus_catalog.py）
+    from piliplus_catalog import PILIPLUS as _PP_ENDPOINTS
+except Exception:  # 单独拷走 bili.py 时也能跑，只是少了 pp-* 命令
+    _PP_ENDPOINTS = []
+
+APP_KEY = "dfca71928277209b"   # PiliPlus 客户端内置的 appkey/appsec，app 域接口要用
+APP_SEC = "b5475a8825547a4fc26c7d518eaaa02e"
 
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
@@ -5432,6 +5439,114 @@ def cmd_msg_del_feed(c: BiliClient, a) -> dict:
                   note=f"删除消息中心条目 tp={a.tp} id={a.id}（tp：1 回复我 / 2 @我 / 3 收到的赞）")
 
 
+def _pp_app_sign(params: dict) -> dict:
+    """app 域接口签名：appkey + ts + sign=MD5(排序后的 query + appsec)。"""
+    out = {k: str(v) for k, v in params.items() if v is not None}
+    out["appkey"] = APP_KEY
+    out["ts"] = str(round(time.time()))
+    query = "&".join(f"{urllib.parse.quote(k, safe='')}={urllib.parse.quote(v, safe='')}"
+                     for k, v in sorted(out.items()))
+    out["sign"] = hashlib.md5((query + APP_SEC).encode()).hexdigest()
+    return out
+
+
+def _pp_param_pairs(a) -> dict:
+    out = {}
+    for raw in getattr(a, "param", None) or []:
+        if "=" not in raw:
+            raise BiliError(-400, f"--param 要写成 k=v，收到的是 {raw!r}")
+        k, v = raw.split("=", 1)
+        out[k] = v
+    return out
+
+
+def cmd_pp(c: BiliClient, a, spec: dict | None = None) -> dict:
+    """PiliPlus 补充端点的通用执行器：参数一律走 --param k=v。"""
+    spec = spec or {}
+    params = _pp_param_pairs(a)
+    if spec.get("risky") and not getattr(a, "force", False):
+        return {"ok": False, "endpoint": spec.get("url"),
+                "note": "内部/风控类接口，默认拒绝调用；确知后果再加 --force"}
+    if spec.get("app"):
+        # app 域接口普遍要 build/mobi_app/platform，缺了会 -400，这里补默认值（用户传了就不覆盖）
+        for k, v in (("build", "7790000"), ("mobi_app", "android"), ("platform", "android")):
+            params.setdefault(k, v)
+        params = _pp_app_sign(params)
+    if spec.get("csrf"):
+        try:
+            csrf = _need_csrf(c)
+        except BiliError:
+            if getattr(a, "yes", False):
+                raise
+            csrf = None  # dry-run 时允许没登录，先看计划，csrf 留空
+        if csrf:
+            params.setdefault("csrf", csrf)
+            params.setdefault("csrf_token", csrf)
+    need_wbi = bool(getattr(a, "wbi", False) or spec.get("wbi"))
+    if spec.get("method") == "POST":
+        query = c.sign({"w_src": 2}) if need_wbi else None
+        return _write(c, a, "POST", spec["url"], params=query, form=params,
+                      note=spec.get("doc") or spec["url"])
+    try:
+        data, body = _get_data(c, spec["url"], params, wbi=need_wbi)
+    except BiliError as e:
+        # 很多 web 接口是「带不带签名都收请求，只是带错参数才 -400」，没签名被拒时补签重试一次
+        if need_wbi or e.code not in (-400, -403):
+            raise
+        data, body = _get_data(c, spec["url"], params, wbi=True)
+    out = {"ok": True, "url": spec["url"], "wbi": need_wbi}
+    if isinstance(data, (dict, list)):
+        out["data"] = data
+    else:
+        out["data"] = body.get("data") if isinstance(body, dict) else body
+    return out
+
+
+def cmd_pp_list(c: BiliClient, a) -> dict:
+    """列出 PiliPlus 补充端点（pp-* 命令），可按关键词/方法过滤。"""
+    kw = (a.search or "").lower()
+    rows = []
+    for spec in _PP_ENDPOINTS:
+        path = spec["url"].split("://", 1)[-1]
+        if kw and kw not in path.lower() and kw not in spec["cmd"].lower():
+            continue
+        if a.method and spec["method"] != a.method:
+            continue
+        rows.append(compact({"cmd": spec["cmd"], "url": spec["url"], "method": spec["method"],
+                             "params": ", ".join(spec["params"]) or None,
+                             "wbi": spec["wbi"] or None, "app": spec["app"] or None}))
+    return {"count": len(rows), "endpoints": rows[:a.limit] if a.limit else rows}
+
+
+def _pp_help(spec: dict) -> str:
+    ps = ", ".join(spec.get("params") or []) or "无已知参数"
+    tags = []
+    if spec.get("wbi"):
+        tags.append("WBI")
+    if spec.get("csrf"):
+        tags.append("dry-run")
+    if spec.get("app"):
+        tags.append("app 签名")
+    if spec.get("risky"):
+        tags.append("需 --force")
+    suffix = ("；" + "/".join(tags)) if tags else ""
+    return f"{spec['url'].split('://', 1)[-1]}（参数：{ps}{suffix}）"
+
+
+def _register_pp_commands(add) -> None:
+    for spec in _PP_ENDPOINTS:
+        def _run(c, a, _spec=spec):
+            return cmd_pp(c, a, _spec)
+        sp = add(spec["cmd"], _pp_help(spec), _run)
+        sp.add_argument("--param", action="append", default=[], metavar="k=v",
+                        help="接口参数，可重复")
+        sp.add_argument("--wbi", action="store_true", help="强制走 WBI 签名")
+        if spec.get("method") == "POST":
+            sp.add_argument("--yes", action="store_true", help="真的发送（默认 dry-run）")
+        if spec.get("risky"):
+            sp.add_argument("--force", action="store_true", help="内部接口，确认后果才调用")
+
+
 def cmd_article_info(c: BiliClient, a) -> dict:
     data, body = _get_data(c, f"{API}/x/article/viewinfo", {"id": a.id})
     d = data or {}
@@ -6636,6 +6751,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("id", help="msg-at / msg-reply / msg-like 输出里的 id")
     sp.add_argument("--tp", type=int, default=1, help="1=回复我 2=@我 3=收到的赞")
     sp.add_argument("--yes", action="store_true")
+
+    # ---- PiliPlus 补充端点：每条一个 pp-* 子命令
+    _register_pp_commands(add)
+    sp = add("pp-list", "列出 PiliPlus 补充端点（pp-* 命令）", cmd_pp_list)
+    sp.add_argument("--search", help="按路径或命令名过滤")
+    sp.add_argument("--method", choices=("GET", "POST"))
+    sp.add_argument("--limit", type=int, default=0)
+
 
     sp = add("api", "按文档 slug 调用接口（GET 直接发，POST 默认 dry-run）", cmd_api)
     sp.add_argument("slug", help="api-list 里的 slug，如 x-space-top-arc")

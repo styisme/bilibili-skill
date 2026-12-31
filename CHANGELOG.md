@@ -5,6 +5,25 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.15.0] - 2026-12-31
+
+把 PiliPlus 剩下的端点全部收进来：不再逐一手写 wrapper，而是一条端点一个 `pp-*` 命令，参数统一 `--param k=v`。命令数 192 → 330，测试 116 → 119。
+
+### Added
+
+- `scripts/piliplus_catalog.py`：137 条补充端点（自动生成），字段含 `cmd` / `url` / `method` / `params` / `wbi` / `csrf` / `app` / `risky` / `source`。
+- `scripts/build_piliplus_catalog.py --source <PiliPlus/lib>`：可复现的生成脚本，扫 `lib/http/api.dart` 常量 + `lib/http/constants.dart` 域名映射，与 `api_catalog.py` 的 477 条目录及已有专用命令去重。
+- 137 个 `pp-*` 子命令 + `pp-list`（按路径/命令名/方法过滤，用来发现端点）。
+- app 域接口内置 PiliPlus 客户端的 appkey/appsec 签名，并自动补 `build` / `mobi_app` / `platform` 默认值；GET 被 `-400/-403` 拒时自动补一次 WBI 重试。
+- 三条 `risky` 端点（访客注册、`x/upload/web/image`、直播风控打点 `x25Kn`）默认拒绝，需 `--force`。
+- 3 个离线用例：137 条命令全部注册且名字唯一、app 签名形状、`--param` 解析与错误；子命令计数断言同步到 330。
+
+### Notes
+
+- `params` 是提示不是校验：参数名取自 PiliPlus 调用点，缺参数时服务端回 `-400`。
+- 实测抽查：`pp-app-x-v2-space`（vmid）、`pp-app-x-v2-space/article`、`pp-app-x-v2-search-recommend`、`pp-live-live-user-v1-master-info`、`pp-live-room-v1-area-getlist`、`pp-x-web-interface-suggest`、`pp-account-site-getcoin`、`pp-live-av-v1-superchat-getmessagelist` 均返回 `code 0`；未逐条验证 137 个端点。
+- `references/piliplus.md` 追加全量清单（命令 / 端点 / 方法 / 参数提示）。
+
 ## [0.14.0] - 2026-12-31
 
 私信的写接口也补上，全部走统一写出口：默认 dry-run 打印计划，加 `--yes` 才发送，csrf 与 token 自动打码。命令数 184 → 192，测试 113 → 116。

@@ -267,7 +267,7 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" api <slug> --form k=v --form k2=v2 
 
 ## 账号状态 / 消息 / 热搜 / 直播补充 / 赛事（PiliPlus 收录）
 
-这 30 个命令是从开源客户端 PiliPlus 的接口清单里挑出来补进来的接口：22 个读、8 个私信写（写的一律默认 dry-run）。带「需登录」的要挂 `--cookie-file`，其余匿名可用。
+这一节是 PiliPlus 接口里手写封装的部分：22 个读 + 8 个私信写（写的一律默认 dry-run）。带「需登录」的要挂 `--cookie-file`，其余匿名可用。剩下的 137 条端点用通用的 `pp-*` 命令覆盖，见下一节。
 
 ```bash
 # 我对某支视频的赞/币/藏/关注状态（需登录；返回 liked/coins/favorited/following_uploader）
@@ -344,6 +344,30 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" msg-del-feed 1222579251617799 --tp 
 - **发私信是替用户说话**，不是查数据：除非用户明确说「发给某人、内容是这些」，否则只跑 dry-run 把计划给他看，绝不自己加 `--yes`。
 - `msg-send` 发出后不可撤回，`msg-del-session` 只影响自己这边的列表，`msg-sys-del` / `msg-del-feed` 删了就没了。
 - `msg-ack` 走 GET（接口本身是 GET），但会改已读状态；`--seqno` 不填取会话最新一条。
+
+### 其余端点：pp-* 通用命令（137 条）
+
+PiliPlus 里剩下的端点没有逐一手写 wrapper，而是一条端点一个 `pp-*` 命令，参数统一用 `--param k=v`：
+
+```bash
+# 先查有哪些端点（按路径/命令名/方法过滤）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" pp-list --search space
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" pp-list --method POST --limit 20
+
+# 读接口
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" pp-app-x-v2-space --param vmid=672346917
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" pp-live-live-user-v1-master-info --param uid=672346917
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" pp-x-web-interface-suggest --param term=罗小黑
+
+# 写接口：默认只打印计划，加 --yes 才发
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" pp-pgc-review-short-post --param media_id=28228775 --param content=... --param score=8
+```
+
+- 参数名取自 PiliPlus 调用点，只是**提示**，不保证完整；服务端回 `-400` 就是缺参数/参数名不对，按 `pp-list` 或 `references/piliplus.md` 补。
+- GET 被 `-400/-403` 拒时会自动补一次 WBI 重试；仍失败就是参数问题。
+- `app.bilibili.com` 的接口自动补 appkey/sign 和 `build`/`mobi_app`/`platform`，无需手动处理。
+- 三条 `risky`（访客注册、图片上传、直播风控打点）默认拒绝，确知后果才 `--force`。
+- 完整清单（含每个端点的参数提示）：[`references/piliplus.md`](references/piliplus.md)
 
 几个要留意的点：
 
@@ -688,7 +712,7 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `creator-tag-check <tag>` | 标签可用性 | — |
 | `creator-desc-format` | 简介模板规则 | `--tid` `--copyright` |
 | `creator-tids` | 新版分区 ID 列表 | — |
-| **PiliPlus 补充（30）** | | 读的 22 个，写的 8 个默认 dry-run |
+| **PiliPlus 补充（30 + 138）** | | 30 个手写命令 + 137 个 pp-* 端点 + pp-list |
 | `video-status <id>` | 我对视频的赞/币/藏/关注（需登录） | — |
 | `pgc-playurl` | 番剧播放地址 | `--ep-id` `--cid` `--qn` `--fnval` |
 | `pgc-status <season_id>` | 我的追番状态（需登录） | — |
@@ -720,6 +744,8 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `msg-sys-read <cursor>` | 系统通知标已读 | — |
 | `msg-sys-del <id>` | 删系统通知 | `--type` |
 | `msg-del-feed <id>` | 删消息中心条目 | `--tp` |
+| `pp-list` | 列出 137 个 pp-* 端点 | `--search` `--method` `--limit` |
+| `pp-*`（137 个） | PiliPlus 其余端点，一条一个命令 | `--param k=v` `--wbi` `--yes` |
 | **创作中心·写（默认 dry-run）** | | 加 `--yes` 才发送 |
 | `creator-season-create` | 创建合集 | `--title` `--desc` `--cover` |
 | `creator-season-edit` | 编辑合集 | `--season-id` `--title` `--desc` `--cover` |

@@ -308,4 +308,170 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" raw "https://api.live.bilibili.com/
 - 直播贡献榜/舰队列表需要主播 `ruid`，只给房间号时命令会先查 `room/v1/Room/get_info` 反查；小房间可能返回 `item: null`，不是报错。
 - 直播流地址带时效（`stream_ttl`）和地区限制，`url` 拿到就该马上用，别存着。
 
+## 其余端点：每一条都封成了 pp-* 命令（137 条）
 
+除上面手写的专用命令外，剩下的端点不再手写 wrapper，而是**一条端点一个 `pp-*` 命令**，参数统一走 `--param k=v`（可重复），需要签名时加 `--wbi`，写操作默认 dry-run。全部清单用 `pp-list` 查。
+
+```bash
+# 先看看有哪些
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" pp-list --search space
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" pp-list --method POST --limit 20
+
+# 直接调：app 域会自动补 build/mobi_app/platform 并做 appkey 签名
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" pp-app-x-v2-space --param vmid=672346917
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" pp-live-live-user-v1-master-info --param uid=672346917
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" pp-x-web-interface-suggest --param term=罗小黑
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" pp-account-site-getcoin --cookie-file ~/.bilibili-skill/cookie.txt
+
+# 写操作先 dry-run 看计划
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" pp-pgc-review-short-post --param media_id=28228775 --param content=... --param score=8
+```
+
+口径：
+
+- **参数名只是提示**，取自 PiliPlus 调用点，不保证完整；缺参数服务端会回 `-400`，按文档里的参数名补 `--param` 即可。
+- **GET 被 -400/-403 拒时会自动补一次 WBI 重试**；仍失败就是参数问题，不是签名问题。
+- **app 域**（`app.bilibili.com`）会带上 PiliPlus 客户端内置的 `appkey`/`appsec` 签名，并补 `build`/`mobi_app`/`platform` 默认值；实测 `x/v2/space`、`x/v2/space/article`、`x/v2/search/recommend` 可直接用。
+- **标 POST 的默认 dry-run**，加 `--yes` 才发；需要 `bili_jct` 的会自动补 `csrf`/`csrf_token`（打码输出）。
+- **`risky` 的三条**（`x/passport-user/guest/reg`、`x/upload/web/image`、`live-trace .../x25Kn`）默认拒绝，确知后果才加 `--force`。
+- 137 条里绝大多数是读接口；写接口一律走 `_write`，不会误发。
+
+| 命令 | 端点 | 方法 | 参数（提示） |
+| --- | --- | --- | --- |
+| `pp-account-site-getcoin` | `account.bilibili.com/site/getCoin` | GET | — |
+| `pp-app-x-feed-dislike` | `app.bilibili.com/x/feed/dislike` | GET | `build`, `feedback_id`, `goto`, `id`, `mobi_app`, `reason_id` |
+| `pp-app-x-feed-dislike-cancel` | `app.bilibili.com/x/feed/dislike/cancel` | GET | `build`, `feedback_id`, `goto`, `id`, `mobi_app`, `reason_id` |
+| `pp-app-x-v2-feed-index-space-story-cursor` | `app.bilibili.com/x/v2/feed/index/space/story/cursor` | GET | — |
+| `pp-app-x-v2-search-recommend` | `app.bilibili.com/x/v2/search/recommend` | GET | `build`, `c_locale`, `channel`, `from`, `mobi_app`, `platform`, `s_locale`, `version` |
+| `pp-app-x-v2-space` | `app.bilibili.com/x/v2/space` | GET | — |
+| `pp-app-x-v2-space-archive-charging` | `app.bilibili.com/x/v2/space/archive/charging` | GET | — |
+| `pp-app-x-v2-space-archive-cursor` | `app.bilibili.com/x/v2/space/archive/cursor` | GET | — |
+| `pp-app-x-v2-space-article` | `app.bilibili.com/x/v2/space/article` | GET | — |
+| `pp-app-x-v2-space-bangumi` | `app.bilibili.com/x/v2/space/bangumi` | GET | — |
+| `pp-app-x-v2-space-comic` | `app.bilibili.com/x/v2/space/comic` | GET | — |
+| `pp-app-x-v2-space-season-videos` | `app.bilibili.com/x/v2/space/season/videos` | GET | — |
+| `pp-app-x-v2-space-series` | `app.bilibili.com/x/v2/space/series` | GET | — |
+| `pp-app-x-v2-view-dislike` | `app.bilibili.com/x/v2/view/dislike` | POST | `0`, `aid`, `dislike` |
+| `pp-live-av-v1-superchat-getmessagelist` | `api.live.bilibili.com/av/v1/SuperChat/getMessageList` | GET | `room_id` |
+| `pp-live-av-v1-superchat-report` | `api.live.bilibili.com/av/v1/SuperChat/report` | POST | `csrf`, `csrf_token`, `id`, `id_str`, `msg`, `reason`, `reason_id`, `roomid`, `sign`, `token`, `ts`, `uid` |
+| `pp-live-live-user-v1-master-info` | `api.live.bilibili.com/live_user/v1/Master/info` | GET | `uid` |
+| `pp-live-liveact-shield-user` | `api.live.bilibili.com/liveact/shield_user` | POST | `csrf`, `csrf_token`, `roomid`, `type`, `uid` |
+| `pp-live-liveact-user-silent` | `api.live.bilibili.com/liveact/user_silent` | POST | `csrf`, `csrf_token`, `level`, `type` |
+| `pp-live-msg-send` | `api.live.bilibili.com/msg/send` | POST | — |
+| `pp-live-room-v1-area-getlist` | `api.live.bilibili.com/room/v1/Area/getList` | GET | — |
+| `pp-live-xlive-app-interface-v2-index-feed` | `api.live.bilibili.com/xlive/app-interface/v2/index/feed` | GET | — |
+| `pp-live-xlive-app-interface-v2-index-feedback` | `api.live.bilibili.com/xlive/app-interface/v2/index/feedback` | GET | — |
+| `pp-live-xlive-app-interface-v2-index-getarealist` | `api.live.bilibili.com/xlive/app-interface/v2/index/getAreaList` | GET | — |
+| `pp-live-xlive-app-interface-v2-search-live` | `api.live.bilibili.com/xlive/app-interface/v2/search_live` | GET | — |
+| `pp-live-xlive-app-interface-v2-second-get-fav-tag` | `api.live.bilibili.com/xlive/app-interface/v2/second/get_fav_tag` | GET | — |
+| `pp-live-xlive-app-interface-v2-second-getlist` | `api.live.bilibili.com/xlive/app-interface/v2/second/getList` | GET | — |
+| `pp-live-xlive-app-interface-v2-second-set-fav-tag` | `api.live.bilibili.com/xlive/app-interface/v2/second/set_fav_tag` | POST | — |
+| `pp-live-xlive-app-ucenter-v1-fansmedal` | `api.live.bilibili.com/xlive/app-ucenter/v1/fansMedal` | GET | — |
+| `pp-live-xlive-app-ucenter-v1-like-info-v3-like-likereportv3` | `api.live.bilibili.com/xlive/app-ucenter/v1/like_info_v3/like/likeReportV3` | POST | — |
+| `pp-live-xlive-web-interface-v1-second-getuserrecommend` | `api.live.bilibili.com/xlive/web-interface/v1/second/getUserRecommend` | GET | — |
+| `pp-live-xlive-web-room-v1-dm-gethistory` | `api.live.bilibili.com/xlive/web-room/v1/dM/gethistory` | GET | `roomid` |
+| `pp-live-xlive-web-room-v1-index-geth5infobyroom` | `api.live.bilibili.com/xlive/web-room/v1/index/getH5InfoByRoom` | GET | `room_id` |
+| `pp-live-xlive-web-room-v1-index-getinfobyuser` | `api.live.bilibili.com/xlive/web-room/v1/index/getInfoByUser` | GET | — |
+| `pp-live-xlive-web-room-v1-index-roomentryaction` | `api.live.bilibili.com/xlive/web-room/v1/index/roomEntryAction` | POST | `csrf`, `platform`, `room_id` |
+| `pp-live-xlive-web-ucenter-v1-banned-addshieldkeyword` | `api.live.bilibili.com/xlive/web-ucenter/v1/banned/AddShieldKeyword` | POST | `csrf`, `csrf_token`, `keyword` |
+| `pp-live-xlive-web-ucenter-v1-banned-delshieldkeyword` | `api.live.bilibili.com/xlive/web-ucenter/v1/banned/DelShieldKeyword` | POST | `csrf`, `csrf_token`, `keyword` |
+| `pp-live-xlive-web-ucenter-v1-dmreport-report` | `api.live.bilibili.com/xlive/web-ucenter/v1/dMReport/Report` | POST | — |
+| `pp-live-xlive-web-ucenter-v1-labs-configplugs` | `api.live.bilibili.com/xlive/web-ucenter/v1/labs/ConfigPlugs` | GET | — |
+| `pp-live-xlive-web-ucenter-v1-labs-editplugs` | `api.live.bilibili.com/xlive/web-ucenter/v1/labs/EditPlugs` | POST | `csrf`, `csrf_token`, `key`, `status` |
+| `pp-live-xlive-web-ucenter-v2-emoticon-getemoticons` | `api.live.bilibili.com/xlive/web-ucenter/v2/emoticon/GetEmoticons` | GET | `platform`, `room_id` |
+| `pp-mall-community-hub-small-shop-feed-tab-item` | `mall.bilibili.com/community-hub/small_shop/feed/tab/item` | POST | — |
+| `pp-ogv-player-playview` | `api.bilibili.com/ogv/player/playview` | GET | — |
+| `pp-passport-x-passport-login-confirm-refresh` | `passport.bilibili.com/x/passport-login/confirm/refresh` | POST | — |
+| `pp-passport-x-passport-login-oauth2-access-token` | `passport.bilibili.com/x/passport-login/oauth2/access_token` | POST | — |
+| `pp-passport-x-passport-login-oauth2-info` | `passport.bilibili.com/x/passport-login/oauth2/info` | GET | — |
+| `pp-passport-x-passport-login-oauth2-login` | `passport.bilibili.com/x/passport-login/oauth2/login` | POST | — |
+| `pp-passport-x-passport-login-oauth2-refresh-token` | `passport.bilibili.com/x/passport-login/oauth2/refresh_token` | POST | — |
+| `pp-passport-x-safecenter-sec-verify` | `passport.bilibili.com/x/safecenter/sec/verify` | POST | — |
+| `pp-passport-x-safecenter-user-info` | `passport.bilibili.com/x/safecenter/user/info` | GET | — |
+| `pp-passport-x-safecenter-user-login-devices` | `passport.bilibili.com/x/safecenter/user_login_devices` | GET | — |
+| `pp-pgc-review-action-dislike` | `api.bilibili.com/pgc/review/action/dislike` | POST | `csrf`, `media_id`, `review_id`, `review_type` |
+| `pp-pgc-review-action-like` | `api.bilibili.com/pgc/review/action/like` | POST | `csrf`, `media_id`, `review_id`, `review_type` |
+| `pp-pgc-review-short-del` | `api.bilibili.com/pgc/review/short/del` | POST | `csrf`, `media_id`, `review_id` |
+| `pp-pgc-review-short-modify` | `api.bilibili.com/pgc/review/short/modify` | POST | `content`, `csrf`, `media_id`, `review_id`, `score` |
+| `pp-pgc-review-short-post` | `api.bilibili.com/pgc/review/short/post` | POST | `content`, `csrf`, `media_id`, `score`, `share_feed` |
+| `pp-pgc-season-episode-community` | `api.bilibili.com/pgc/season/episode/community` | GET | `ep_id` |
+| `pp-pgc-season-episode-like-triple` | `api.bilibili.com/pgc/season/episode/like/triple` | POST | `csrf`, `ep_id` |
+| `pp-pgc-season-episode-web-info` | `api.bilibili.com/pgc/season/episode/web/info` | GET | `ep_id` |
+| `pp-pgc-season-rank-web-list` | `api.bilibili.com/pgc/season/rank/web/list` | GET | — |
+| `pp-pgc-web-follow-status-update` | `api.bilibili.com/pgc/web/follow/status/update` | POST | `csrf`, `season_id`, `status` |
+| `pp-pgc-web-rank-list` | `api.bilibili.com/pgc/web/rank/list` | GET | — |
+| `pp-pugv-app-web-favorite-add` | `api.bilibili.com/pugv/app/web/favorite/add` | POST | `csrf`, `season_id` |
+| `pp-pugv-app-web-favorite-del` | `api.bilibili.com/pugv/app/web/favorite/del` | POST | `csrf`, `season_id` |
+| `pp-pugv-app-web-favorite-page` | `api.bilibili.com/pugv/app/web/favorite/page` | GET | `mid`, `pn`, `ps`, `web_location` |
+| `pp-space-ajax-report-add` | `space.bilibili.com/ajax/report/add` | POST | `csrf`, `mid`, `reason`, `reason_v2` |
+| `pp-trace-xlive-data-interface-v1-x25kn` | `live-trace.bilibili.com/xlive/data-interface/v1/x25Kn` | GET | — |
+| `pp-vc-account-v1-user-cards` | `api.vc.bilibili.com/account/v1/user/cards` | GET | — |
+| `pp-vc-dynamic-svr-v1-dynamic-svr-create` | `api.vc.bilibili.com/dynamic_svr/v1/dynamic_svr/create` | POST | — |
+| `pp-vc-link-setting-v1-link-setting-get-msg-dnd` | `api.vc.bilibili.com/link_setting/v1/link_setting/get_msg_dnd` | GET | `build`, `csrf`, `csrf_token`, `mobi_app`, `own_uid`, `uids_str` |
+| `pp-vc-link-setting-v1-link-setting-get-session-ss` | `api.vc.bilibili.com/link_setting/v1/link_setting/get_session_ss` | GET | `build`, `csrf`, `csrf_token`, `mobi_app`, `talker_uid` |
+| `pp-vc-link-setting-v1-link-setting-set-push-ss` | `api.vc.bilibili.com/link_setting/v1/link_setting/set_push_ss` | POST | `build`, `csrf`, `csrf_token`, `mobi_app`, `setting`, `talker_uid` |
+| `pp-vc-vote-svr-v1-vote-svr-followee-votes` | `api.vc.bilibili.com/vote_svr/v1/vote_svr/followee_votes` | GET | `vote_id` |
+| `pp-vc-x-bplus-im-report-add` | `api.vc.bilibili.com/x/bplus/im/report/add` | POST | `accused_uid`, `biz_code`, `comment`, `csrf`, `extra`, `module`, `object_id`, `reason_desc`, `reason_type` |
+| `pp-x-article-favorites-del` | `api.bilibili.com/x/article/favorites/del` | POST | `csrf`, `id` |
+| `pp-x-community-cosmo-interface-simple-action` | `api.bilibili.com/x/community/cosmo/interface/simple_action` | POST | `csrf` |
+| `pp-x-copyright-music-publicity-bgm-detail` | `api.bilibili.com/x/copyright-music-publicity/bgm/detail` | GET | — |
+| `pp-x-copyright-music-publicity-bgm-wish-update` | `api.bilibili.com/x/copyright-music-publicity/bgm/wish/update` | POST | `csrf`, `music_id`, `state` |
+| `pp-x-dm-filter-user` | `api.bilibili.com/x/dm/filter/user` | GET | — |
+| `pp-x-dm-filter-user-add` | `api.bilibili.com/x/dm/filter/user/add` | POST | `csrf`, `filter`, `type` |
+| `pp-x-dm-filter-user-del` | `api.bilibili.com/x/dm/filter/user/del` | POST | `csrf`, `ids` |
+| `pp-x-dynamic-feed-dyn-private-pub-setting` | `api.bilibili.com/x/dynamic/feed/dyn/private_pub_setting` | POST | `csrf`, `platform` |
+| `pp-x-dynamic-feed-dynamic-report-add` | `api.bilibili.com/x/dynamic/feed/dynamic_report/add` | POST | `csrf` |
+| `pp-x-dynamic-feed-edit-dyn` | `api.bilibili.com/x/dynamic/feed/edit/dyn` | POST | — |
+| `pp-x-dynamic-feed-reserve-click` | `api.bilibili.com/x/dynamic/feed/reserve/click` | POST | `csrf`, `cur_btn_status`, `dynamic_id_str`, `reserve_id`, `reserve_total` |
+| `pp-x-member-app-up-realname` | `api.bilibili.com/x/member/app/up/realname` | GET | — |
+| `pp-x-msgfeed-like-detail` | `api.bilibili.com/x/msgfeed/like_detail` | GET | `build`, `card_id`, `last_mid`, `mobi_app`, `platform`, `pn`, `web_location` |
+| `pp-x-msgfeed-notice` | `api.bilibili.com/x/msgfeed/notice` | POST | `build`, `csrf`, `csrf_token`, `id`, `mobi_app`, `notice_state`, `platform`, `tp` |
+| `pp-x-new-reserve-up-reserve-create` | `api.bilibili.com/x/new-reserve/up/reserve/create` | POST | `csrf`, `from`, `live_plan_start_time`, `sub_type`, `title`, `type` |
+| `pp-x-new-reserve-up-reserve-info` | `api.bilibili.com/x/new-reserve/up/reserve/info` | GET | `from`, `id`, `web_location` |
+| `pp-x-new-reserve-up-reserve-update` | `api.bilibili.com/x/new-reserve/up/reserve/update` | POST | `csrf`, `from`, `id`, `live_plan_start_time`, `sub_type`, `title`, `type` |
+| `pp-x-note-publish-del` | `api.bilibili.com/x/note/publish/del` | POST | `csrf`, `cvids`, `note_ids` |
+| `pp-x-passport-user-guest-reg` | `api.bilibili.com/x/passport-user/guest/reg` | POST | `sign` |
+| `pp-x-polymer-web-dynamic-v1-feed-space-search` | `api.bilibili.com/x/polymer/web-dynamic/v1/feed/space/search` | GET | `features`, `host_mid`, `keyword`, `offset`, `page`, `web_location` |
+| `pp-x-polymer-web-dynamic-v1-opus-feed-fav` | `api.bilibili.com/x/polymer/web-dynamic/v1/opus/feed/fav` | GET | `page`, `page_size` |
+| `pp-x-polymer-web-dynamic-v1-uplist` | `api.bilibili.com/x/polymer/web-dynamic/v1/uplist` | GET | `offset`, `platform`, `web_location` |
+| `pp-x-relation-followings-followed-upper` | `api.bilibili.com/x/relation/followings/followed_upper` | GET | `csrf`, `pn`, `vmid`, `web_location` |
+| `pp-x-relation-tag-special-add` | `api.bilibili.com/x/relation/tag/special/add` | POST | `csrf`, `fid` |
+| `pp-x-relation-tag-special-del` | `api.bilibili.com/x/relation/tag/special/del` | POST | `csrf`, `fid` |
+| `pp-x-relation-tags-update-sort` | `api.bilibili.com/x/relation/tags/update_sort` | POST | `csrf`, `tagids` |
+| `pp-x-space-dynamic-search` | `api.bilibili.com/x/space/dynamic/search` | GET | — |
+| `pp-x-space-privacy-batch-modify` | `api.bilibili.com/x/space/privacy/batch/modify` | POST | `csrf` |
+| `pp-x-space-reserve` | `api.bilibili.com/x/space/reserve` | POST | `csrf`, `sid` |
+| `pp-x-space-reserve-cancel` | `api.bilibili.com/x/space/reserve/cancel` | POST | `csrf`, `sid` |
+| `pp-x-space-setting-app` | `api.bilibili.com/x/space/setting/app` | GET | `mid` |
+| `pp-x-topic-fav-sub-add` | `api.bilibili.com/x/topic/fav/sub/add` | POST | `csrf`, `topic_id` |
+| `pp-x-topic-fav-sub-cancel` | `api.bilibili.com/x/topic/fav/sub/cancel` | POST | `csrf`, `topic_id` |
+| `pp-x-topic-like` | `api.bilibili.com/x/topic/like` | POST | `action`, `business`, `cancel_like`, `csrf`, `topic_id`, `up_mid` |
+| `pp-x-topic-web-details-fold` | `api.bilibili.com/x/topic/web/details/fold` | GET | `sort_by`, `topic_id` |
+| `pp-x-topic-web-dynamic-rcmd` | `api.bilibili.com/x/topic/web/dynamic/rcmd` | GET | `page_size`, `source`, `web_location` |
+| `pp-x-topic-web-fav-list` | `api.bilibili.com/x/topic/web/fav/list` | GET | `page_num`, `page_size`, `web_location` |
+| `pp-x-tribee-v1-dyn-all` | `api.bilibili.com/x/tribee/v1/dyn/all` | GET | `category_id`, `page_num`, `page_size`, `sort_type`, `tribee_id`, `web_location` |
+| `pp-x-tv-playurl` | `api.bilibili.com/x/tv/playurl` | GET | — |
+| `pp-x-upload-web-image` | `api.bilibili.com/x/upload/web/image` | POST | — |
+| `pp-x-v1-medialist-history` | `api.bilibili.com/x/v1/medialist/history` | POST | `csrf`, `desc`, `oid`, `upper_mid` |
+| `pp-x-v2-history-toview-copy` | `api.bilibili.com/x/v2/history/toview/copy` | POST | `csrf`, `mid`, `platform`, `resources`, `src_media_id`, `tar_media_id` |
+| `pp-x-v2-history-toview-move` | `api.bilibili.com/x/v2/history/toview/move` | POST | `csrf`, `mid`, `platform`, `resources`, `src_media_id`, `tar_media_id` |
+| `pp-x-v2-history-toview-v2-dels` | `api.bilibili.com/x/v2/history/toview/v2/dels` | POST | — |
+| `pp-x-v2-history-toview-web` | `api.bilibili.com/x/v2/history/toview/web` | GET | — |
+| `pp-x-v2-medialist-resource-list` | `api.bilibili.com/x/v2/medialist/resource/list` | GET | `biz_id`, `desc`, `direction`, `mobi_app`, `oid`, `otype`, `ps`, `sort_field`, `tid`, `type`, `with_current` |
+| `pp-x-v2-reply-subject-interaction-status` | `api.bilibili.com/x/v2/reply/subject/interaction-status` | GET | `oid`, `type`, `web_location` |
+| `pp-x-v2-reply-subject-modify` | `api.bilibili.com/x/v2/reply/subject/modify` | POST | `action`, `csrf`, `oid`, `type` |
+| `pp-x-v3-fav-folder-created-list` | `api.bilibili.com/x/v3/fav/folder/created/list` | GET | `pn`, `ps`, `up_mid` |
+| `pp-x-v3-fav-folder-fav` | `api.bilibili.com/x/v3/fav/folder/fav` | POST | `csrf`, `media_id` |
+| `pp-x-v3-fav-folder-sort` | `api.bilibili.com/x/v3/fav/folder/sort` | POST | — |
+| `pp-x-v3-fav-folder-space` | `api.bilibili.com/x/v3/fav/folder/space` | GET | — |
+| `pp-x-v3-fav-folder-unfav` | `api.bilibili.com/x/v3/fav/folder/unfav` | POST | `csrf`, `media_id` |
+| `pp-x-v3-fav-resource-batch-deal` | `api.bilibili.com/x/v3/fav/resource/batch-deal` | POST | `add_media_ids`, `csrf`, `del_media_ids`, `resources` |
+| `pp-x-v3-fav-resource-sort` | `api.bilibili.com/x/v3/fav/resource/sort` | POST | — |
+| `pp-x-v3-fav-resource-unfav-all` | `api.bilibili.com/x/v3/fav/resource/unfav-all` | POST | `csrf`, `rid`, `type` |
+| `pp-x-v3-fav-season-fav` | `api.bilibili.com/x/v3/fav/season/fav` | POST | `csrf`, `platform`, `season_id` |
+| `pp-x-v3-fav-season-unfav` | `api.bilibili.com/x/v3/fav/season/unfav` | POST | `csrf`, `platform`, `season_id` |
+| `pp-x-vote-create` | `api.bilibili.com/x/vote/create` | POST | `csrf`, `vote_info` |
+| `pp-x-vote-do-vote` | `api.bilibili.com/x/vote/do_vote` | POST | `csrf` |
+| `pp-x-vote-update` | `api.bilibili.com/x/vote/update` | POST | `csrf`, `vote_info` |
+| `pp-x-vote-vote-info` | `api.bilibili.com/x/vote/vote_info` | GET | `vote_id` |
+| `pp-x-web-interface-suggest` | `api.bilibili.com/x/web-interface/suggest` | GET | — |

@@ -252,7 +252,7 @@ class CliSurfaceTest(unittest.TestCase):
     def test_subcommand_count(self):
         parser = bili.build_parser()
         # argparse 私有结构，只在测试里摸一次；数量变了说明命令表被误改
-        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 192)
+        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 330)
 
 
 class RelationHistoryTest(unittest.TestCase):
@@ -960,6 +960,32 @@ class PiliPlusCommandsTest(unittest.TestCase):
         first = bili._msg_dev_id(fake)
         self.assertEqual(first, bili._msg_dev_id(fake))
         self.assertEqual(len(first), 32)
+
+    def test_pp_catalog_is_consistent(self):
+        import piliplus_catalog as pp
+        cmds = [e["cmd"] for e in pp.PILIPLUS]
+        self.assertEqual(len(cmds), len(set(cmds)))          # 命令名唯一
+        self.assertEqual(len(pp.BY_CMD), len(pp.PILIPLUS))
+        for e in pp.PILIPLUS:
+            self.assertTrue(e["url"].startswith("https://"), e["cmd"])
+            self.assertIn(e["method"], ("GET", "POST"))
+            self.assertTrue(e["cmd"].startswith("pp-"))
+        parser = bili.build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        for cmd in cmds:
+            self.assertIn(cmd, choices)
+
+    def test_pp_app_sign_shape(self):
+        signed = bili._pp_app_sign({"vmid": "1"})
+        self.assertEqual(signed["appkey"], bili.APP_KEY)
+        self.assertIn("ts", signed)
+        self.assertEqual(len(signed["sign"]), 32)
+
+    def test_pp_param_pairs(self):
+        a = SimpleNamespace(param=["k=v", "x=1=2"])
+        self.assertEqual(bili._pp_param_pairs(a), {"k": "v", "x": "1=2"})
+        with self.assertRaises(bili.BiliError):
+            bili._pp_param_pairs(SimpleNamespace(param=["bad"]))
 
     def test_like_count_accepts_int_and_dict(self):
         self.assertEqual(bili._like_count({"counts": 7}, []), 7)

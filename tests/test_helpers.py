@@ -252,7 +252,7 @@ class CliSurfaceTest(unittest.TestCase):
     def test_subcommand_count(self):
         parser = bili.build_parser()
         # argparse 私有结构，只在测试里摸一次；数量变了说明命令表被误改
-        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 179)
+        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 184)
 
 
 class RelationHistoryTest(unittest.TestCase):
@@ -925,6 +925,19 @@ class PiliPlusCommandsTest(unittest.TestCase):
         parser = bili.build_parser()
         with self.assertRaises(SystemExit):
             parser.parse_args(["pgc-playurl"])
+
+    def test_im_text_unwraps_json_string(self):
+        self.assertEqual(bili._im_text('{"content": "在吗"}'), "在吗")
+        self.assertEqual(bili._im_text({"content": "ok"}), "ok")
+        self.assertEqual(bili._im_text("{\"url\": \"x\"}"), "")
+        # 不是 JSON 就原样当文本返回（老消息里有裸字符串）
+        self.assertEqual(bili._im_text("not json"), "not json")
+
+    def test_private_message_commands_registered(self):
+        parser = bili.build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        for name in ("msg-sessions", "msg-chat", "msg-unread", "msg-reply", "msg-sys"):
+            self.assertIn(name, choices)
 
     def test_like_count_accepts_int_and_dict(self):
         self.assertEqual(bili._like_count({"counts": 7}, []), 7)

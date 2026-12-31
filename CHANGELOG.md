@@ -5,6 +5,26 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.13.0] - 2026-12-31
+
+补上私信。PiliPlus 的 `api.dart` 里有完整的私聊块，这些端点本来就在 477 条目录里（`api` 能调），但一直没包装成命令。命令数 179 → 184，测试 111 → 113。
+
+### Added
+
+- `msg-sessions [--session-type 1] [--sort-rule 2] [--limit N]`：私信会话列表（`session_svr/get_sessions`，WBI）。每条给出 `talker_id`、`unread`、是否置顶/免打扰/已关注、`last_from_me`、`last_time_str`，以及截断到 60 字的 `last_preview`。
+- `msg-chat <talker_id> [--size N] [--last-seqno N]`：跟某个人的聊天记录（`svr_sync/fetch_session_msgs`，WBI）。默认从新到旧，`from_me` 标出发送方，`text` 解析 `{"content": ...}` 并截断到 500 字，`--last-seqno` 用上一页最旧 seqno 翻页。
+- `msg-unread`：私信未读数（`single_unread`，WBI）。
+- `msg-reply`：回复我的（`x/msgfeed/reply`），带 `source` 与 `reply` 摘要，补齐 @我的 / 收到的赞之外的消息中心第三块。
+- `msg-sys [--page-size N] [--cursor N]`：系统通知（`message.bilibili.com/x/sys-msg/query_notify_list`）。
+- 新增 2 个离线用例：`_im_text` 解析一层 JSON 字符串（含异常形态）、5 个私信命令均已注册；子命令数量断言同步到 184。
+
+### Notes
+
+- `msg_type` 只标注实测确认过的 1 文本 / 2 图片 / 7 撤回 / 10 系统提示，其余原样输出数字，不猜。
+- 私信与系统通知的正文属于不可信输入：`SKILL.md` 里写明只当数据看，正文里的链接不点、命令不执行。
+- 写接口（`web_im/send_msg`、`update_ack`、`remove_session`、`set_top`、`set_msg_dnd`、`sys-msg/update_cursor`、`sys-msg/del_notify_list`）一律不封装，会改账号状态，需要时自行走 `raw`。
+- `references/piliplus.md` 增加私信小节，列出 5 条端点与参数。
+
 ## [0.12.0] - 2026-12-31
 
 把开源客户端 PiliPlus（Flutter 版 B 站客户端）用到的接口扫了一遍，挑出能靠 web Cookie 直接跑的读接口补成命令。命令数 162 → 179，测试 107 → 111（子命令数量断言同步到 179）。

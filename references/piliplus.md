@@ -48,6 +48,22 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" raw "https://api.live.bilibili.com/
 | `/api.live.bilibili.com/xlive/web-ucenter/user/MedalWall` | `live-medals` |
 | `/api.live.bilibili.com/xlive/app-ucenter/v1/guard/MainGuardCardAll` | `live-guards <room_id>` |
 
+## 私信（端点本来就在目录里，这次封成了命令）
+
+`session_svr` / `svr_sync` / `msgfeed/reply` 这几条早就在 477 条目录里（用 `api` 也能调），只是从来没包装成命令。2026-12-31 补上，全部需登录：
+
+| 端点 | 命令 | 备注 |
+| --- | --- | --- |
+| `api.vc.bilibili.com/session_svr/v1/session_svr/get_sessions` | `msg-sessions` | WBI；`session_type` `group_fold` `unfollow_fold` `sort_rule` |
+| `api.vc.bilibili.com/svr_sync/v1/svr_sync/fetch_session_msgs` | `msg-chat` | WBI；`talker_id` `session_type` `size` `sender_device_id=1` `web_location=333.1296` |
+| `api.vc.bilibili.com/session_svr/v1/session_svr/single_unread` | `msg-unread` | WBI；`unread_type` `show_unfollow_list=1` |
+| `api.bilibili.com/x/msgfeed/reply` | `msg-reply` | `platform=web` `mobi_app=web` `build=0` `web_location=333.40164` |
+| `message.bilibili.com/x/sys-msg/query_notify_list` | `msg-sys` | `page_size`（实际返回会比它少一条） |
+
+私信的 `content` 是一层 JSON 字符串：`{"content": "..."}`，图片/卡片类没有这个字段；`msg_type` 只标注实测确认过的 1 文本 / 2 图片 / 7 撤回 / 10 系统提示，其余原样给数字。
+
+写接口（`web_im/send_msg`、`update_ack`、`remove_session`、`set_top`、`set_msg_dnd`、`sys-msg/update_cursor`、`sys-msg/del_notify_list`）一律没封装：它们会改账号状态，要用自己走 `raw`。
+
 ## 全部补充端点（按域名分组）
 
 「调用次数」是 PiliPlus 源码里出现的次数，可当作这个接口的常用程度参考。

@@ -53,7 +53,7 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.12.0"
+VERSION = "0.13.0"
 
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
@@ -5157,6 +5157,168 @@ def cmd_bgm_recommend(c: BiliClient, a) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- 私信（PiliPlus api.dart 私聊块，2026-12-31）
+VC_API = "https://api.vc.bilibili.com"
+MSG_API = "https://message.bilibili.com"
+
+_IM_WEB = {"build": 0, "mobi_app": "web"}
+
+
+def _im_text(content) -> str:
+    """私信 content 是一层 JSON 字符串，取出可读正文；图片/卡片类只给类型说明。"""
+    import json as _json
+    if isinstance(content, dict):
+        obj = content
+    else:
+        try:
+            obj = _json.loads(content or "{}")
+        except Exception:
+            return str(content or "")
+    if isinstance(obj, dict):
+        if obj.get("content") is not None:
+            return clean_html(str(obj.get("content"))) or ""
+        for key in ("title", "text", "desc"):
+            if obj.get(key):
+                return clean_html(str(obj.get(key))) or ""
+    return ""
+
+
+# 只标注实测确认过的类型，其余原样输出数字，不猜
+_IM_KIND = {1: "文本", 2: "图片", 7: "撤回", 10: "系统提示"}
+
+
+def cmd_msg_sessions(c: BiliClient, a) -> dict:
+    """私信会话列表（session_svr/get_sessions，WBI，需登录）。"""
+    params = dict(_IM_WEB, session_type=a.session_type, group_fold=1, unfollow_fold=0,
+                  sort_rule=a.sort_rule)
+    data, body = _get_data(c, f"{VC_API}/session_svr/v1/session_svr/get_sessions", params, wbi=True)
+    d = data or {}
+    rows = []
+    for s in (d.get("session_list") or []):
+        last = s.get("last_msg") or {}
+        rows.append(compact({
+            "talker_id": s.get("talker_id"), "session_type": s.get("session_type"),
+            "unread": to_int(s.get("unread_count")),
+            "top": bool(to_int(s.get("top_ts"))),
+            "dnd": bool(to_int(s.get("is_dnd"))),
+            "following": bool(to_int(s.get("is_follow"))),
+            "last_time": last.get("timestamp"),
+            "last_time_str": ts_str(last.get("timestamp")),
+            "last_from_me": to_int(last.get("sender_uid")) == to_int(_self_mid(c)),
+            "last_type": _IM_KIND.get(to_int(last.get("msg_type"))),
+            "last_preview": _im_text(last.get("content"))[:60],
+        }))
+    out = compact({"session_type": a.session_type, "count": len(rows[:a.limit]) if a.limit else len(rows),
+                   "sessions": rows[:a.limit] if a.limit else rows})
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_msg_chat(c: BiliClient, a) -> dict:
+    """跟某个人的私信记录（svr_sync/fetch_session_msgs，WBI，需登录）。"""
+    me = to_int(_self_mid(c))
+    params = dict(_IM_WEB, talker_id=a.talker_id, session_type=a.session_type,
+                  size=a.size, sender_device_id=1, web_location=333.1296)
+    if a.last_seqno:
+        params["msg_seqno"] = a.last_seqno
+    data, body = _get_data(c, f"{VC_API}/svr_sync/v1/svr_sync/fetch_session_msgs", params, wbi=True)
+    d = data or {}
+    msgs = d.get("messages") or []
+    rows = []
+    for m in msgs:
+        sender = to_int(m.get("sender_uid"))
+        rows.append(compact({
+            "seqno": m.get("msg_seqno"),
+            "from_me": sender == me,
+            "sender_uid": sender,
+            "type": _IM_KIND.get(to_int(m.get("msg_type")), m.get("msg_type")),
+            "text": _im_text(m.get("content"))[:500],
+            "time": m.get("timestamp"),
+            "time_str": ts_str(m.get("timestamp")),
+        }))
+    out = compact({
+        "talker_id": a.talker_id, "count": len(rows),
+        "has_more": bool(to_int(d.get("has_more"))),
+        "oldest_seqno": d.get("min_seqno"), "newest_seqno": d.get("max_seqno"),
+        "messages": rows,
+    })
+    if a.raw:
+        out["raw"] = d.get("messages") or d
+    return out
+
+
+def cmd_msg_unread(c: BiliClient, a) -> dict:
+    """私信未读数（session_svr/single_unread，WBI，需登录）。"""
+    params = dict(_IM_WEB, unread_type=a.unread_type, show_unfollow_list=1)
+    data, body = _get_data(c, f"{VC_API}/session_svr/v1/session_svr/single_unread", params, wbi=True)
+    d = data or {}
+    out = compact({
+        "unread_type": a.unread_type,
+        "follow_unread": to_int(d.get("follow_unread")),
+        "unfollow_unread": to_int(d.get("unfollow_unread")),
+        "custom_unread": to_int(d.get("custom_unread")),
+        "dustbin_unread": to_int(d.get("dustbin_unread")),
+    })
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_msg_reply(c: BiliClient, a) -> dict:
+    """回复我的（msgfeed/reply，需登录）。"""
+    params = {"platform": "web", "mobi_app": "web", "build": 0, "web_location": 333.40164}
+    if a.cursor:
+        params["id"] = a.cursor
+    if a.cursor_time:
+        params["reply_time"] = a.cursor_time
+    data, body = _get_data(c, f"{API}/x/msgfeed/reply", params)
+    d = data or {}
+    cur = d.get("cursor") or {}
+    rows = []
+    for x in (d.get("items") or []):
+        u = x.get("user") or {}
+        it = x.get("item") or {}
+        rows.append(compact({
+            "id": x.get("id"), "user": u.get("nickname"), "mid": u.get("mid"),
+            "business": it.get("business"), "title": it.get("title"),
+            "source": (clean_html(it.get("source_content")) or "")[:100],
+            "reply": (clean_html(it.get("target_reply_content")) or "")[:200],
+            "url": it.get("uri") or it.get("native_uri"),
+            "time": x.get("reply_time") or x.get("time"),
+            "time_str": ts_str(x.get("reply_time") or x.get("time")),
+        }))
+    out = compact({"count": len(rows[:a.limit]) if a.limit else len(rows),
+                   "items": rows[:a.limit] if a.limit else rows,
+                   "next": compact({"id": cur.get("id"), "time": cur.get("time"),
+                                    "is_end": cur.get("is_end")})})
+    if a.raw:
+        out["raw"] = d
+    return out
+
+
+def cmd_msg_sys(c: BiliClient, a) -> dict:
+    """系统通知（message.bilibili.com/x/sys-msg/query_notify_list，需登录）。"""
+    params = dict(_IM_WEB, page_size=a.page_size)
+    if a.cursor:
+        params["cursor"] = a.cursor
+    data, body = _get_data(c, f"{MSG_API}/x/sys-msg/query_notify_list", params)
+    rows = []
+    for x in (data or []):
+        rows.append(compact({
+            "id": x.get("id"), "type": x.get("type"), "title": x.get("title"),
+            "text": _im_text(x.get("content"))[:150],
+            "cursor": x.get("cursor"),
+            # 系统通知的 time_at 本身就是 "2026-03-16 19:00:00" 字符串，不是时间戳
+            "time": x.get("time_at"),
+        }))
+    out = compact({"count": len(rows[:a.limit]) if a.limit else len(rows),
+                   "items": rows[:a.limit] if a.limit else rows})
+    if a.raw:
+        out["raw"] = data
+    return out
+
+
 def cmd_article_info(c: BiliClient, a) -> dict:
     data, body = _get_data(c, f"{API}/x/article/viewinfo", {"id": a.id})
     d = data or {}
@@ -6296,6 +6458,31 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("bgm-recommend", "投稿 BGM 推荐（copyright-music-publicity/bgm/recommend_list）", cmd_bgm_recommend)
     sp.add_argument("music_id", help="曲目 music_id，如 MA0000000000 形式")
     sp.add_argument("--limit", type=int, default=20)
+
+    # ---- 私信 / 回复我 / 系统通知（2026-12-31，均需登录）
+    sp = add("msg-sessions", "私信会话列表（get_sessions，WBI，需登录）", cmd_msg_sessions)
+    sp.add_argument("--session-type", type=int, default=1, help="1=私聊 2=粉丝团/群")
+    sp.add_argument("--sort-rule", type=int, default=2, help="2=按时间")
+    sp.add_argument("--limit", type=int, default=0)
+
+    sp = add("msg-chat", "跟某个人的私信记录（fetch_session_msgs，WBI，需登录）", cmd_msg_chat)
+    sp.add_argument("talker_id", type=int, help="对方 mid，从 msg-sessions 的 talker_id 取")
+    sp.add_argument("--size", type=int, default=20, help="一次拉多少条，默认 20")
+    sp.add_argument("--session-type", type=int, default=1)
+    sp.add_argument("--last-seqno", type=int, help="翻页：上一页最旧的 msg_seqno")
+
+    sp = add("msg-unread", "私信未读数（single_unread，WBI，需登录）", cmd_msg_unread)
+    sp.add_argument("--unread-type", type=int, default=0)
+
+    sp = add("msg-reply", "回复我的（msgfeed/reply，需登录）", cmd_msg_reply)
+    sp.add_argument("--cursor", type=int)
+    sp.add_argument("--cursor-time", type=int)
+    sp.add_argument("--limit", type=int, default=0)
+
+    sp = add("msg-sys", "系统通知（message.bilibili.com/x/sys-msg/query_notify_list，需登录）", cmd_msg_sys)
+    sp.add_argument("--page-size", type=int, default=20)
+    sp.add_argument("--cursor", type=int, help="翻页游标，取上一页最后一条的 cursor")
+    sp.add_argument("--limit", type=int, default=0)
 
     sp = add("api", "按文档 slug 调用接口（GET 直接发，POST 默认 dry-run）", cmd_api)
     sp.add_argument("slug", help="api-list 里的 slug，如 x-space-top-arc")

@@ -95,6 +95,7 @@ How the plugin package maps to this repo (as of plugin v1.0.1, uploaded 2026-12-
 | Item | Plugin v1.0.1 | Repo `main` |
 | --- | --- | --- |
 | `scripts/bili.py` | `0.11.0` | `0.11.0` |
+| `SKILL.md` | plugin-adapted: `name: bilibili-data`, plus `metadata.display_name` / `icon`, two extra sections ("首次使用", "执行边界"), cookie paths moved to the home directory | `name: bilibili`, no `metadata` block |
 | `references/` (`api-catalog` `auth` `creator` `endpoints` `fields` `upstream`) | identical to the repo | same |
 | Default login-state location | `~/.bilibili-skill/cookie.txt` | `scripts/bili_cookie.txt` (override with `--cookie-file`) |
 | Commands | 162 subcommands | 162 subcommands |

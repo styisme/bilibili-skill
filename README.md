@@ -101,6 +101,7 @@ xcopy /E /I bilibili-skill "%LOCALAPPDATA%\Doubao\User Data\Default\.doubao\agen
 | 项目 | 插件 v1.0.1 | 仓库 `main` |
 | --- | --- | --- |
 | `scripts/bili.py` | `0.11.0` | `0.11.0` |
+| `SKILL.md` | 插件适配版：`name: bilibili-data`，加 `metadata.display_name` / `icon`，多「首次使用」「执行边界」两节，Cookie 路径改家目录 | `name: bilibili`，无 `metadata` 段 |
 | `references/`（`api-catalog` `auth` `creator` `endpoints` `fields` `upstream`） | 与仓库逐字一致 | 同左 |
 | 登录态默认落点 | `~/.bilibili-skill/cookie.txt` | `scripts/bili_cookie.txt`（可用 `--cookie-file` 改） |
 | 命令集 | 162 个子命令 | 162 个子命令 |

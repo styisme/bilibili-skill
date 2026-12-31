@@ -19,7 +19,7 @@
 
 ## 特性
 
-- **184 个子命令**：95 个公开数据与个人数据（其中 12 个需登录）+ 80 个创作中心（67 只读 / 13 写）+ 8 个登录态 + 1 个任意接口透传。
+- **192 个子命令**：103 个公开数据、个人数据与私信命令（20 个需登录；其中 8 个私信写命令默认 dry-run）+ 80 个创作中心（67 只读 / 13 写）+ 8 个登录态 + 1 个任意接口透传。
 - **零重依赖**：只依赖 `requests`；WBI 签名、`buvid3` 领取、Cookie 分层加载都内置，不用第三方签名库。
 - **多账号并存**：`--cookie-file` 同时决定读哪个账号、导入到哪个文件，互不覆盖。
 - **写操作安全模型**：所有写命令默认 dry-run，只打印 method / URL / 参数（csrf 打码），加 `--yes` 才真正发送。
@@ -104,7 +104,7 @@ xcopy /E /I bilibili-skill "%LOCALAPPDATA%\Doubao\User Data\Default\.doubao\agen
 | `SKILL.md` | 插件适配版：`name: bilibili-data`，加 `metadata.display_name` / `icon`，多「首次使用」「执行边界」两节，Cookie 路径改家目录 | `name: bilibili`，无 `metadata` 段 |
 | `references/`（`api-catalog` `auth` `creator` `endpoints` `fields` `piliplus` `upstream`） | 与仓库逐字一致 | 同左 |
 | 登录态默认落点 | `~/.bilibili-skill/cookie.txt` | `scripts/bili_cookie.txt`（可用 `--cookie-file` 改） |
-| 命令集 | 184 个子命令 | 184 个子命令 |
+| 命令集 | 192 个子命令 | 192 个子命令 |
 | `tests/`、`CHANGELOG.md`、`README` | 不随包 | 有 |
 
 插件是**打包快照**：仓库改完代码不会自动同步，需要重新上传一次插件、链接才会变新。反过来，改插件目录里的脚本等于只改了你本机这一份，不会回到仓库。
@@ -223,7 +223,7 @@ python -X utf8 scripts/bili.py api x-dynamic-feed-dyn-thumb --param dyn_id=123 -
 
 ```
 SKILL.md                 # Agent 入口：何时用、怎么调、坑在哪
-scripts/bili.py          # 唯一可执行文件，184 个子命令
+scripts/bili.py          # 唯一可执行文件，192 个子命令
 references/
   auth.md                # 登录态：导入 / 扫码 / 凭证纪律
   endpoints.md           # 公开接口 + 创作中心端点表
@@ -245,7 +245,7 @@ references/
 
 版本号只有两个落点：`CHANGELOG.md` 顶部和 `scripts/bili.py` 的 `VERSION`，CI 会校验两者一致。
 
-- `ci.yml`：每次 push / PR 跑版本一致性、`py_compile`、`--version`、`--help`、184 个子命令数量、`SKILL.md` frontmatter，检查没有登录态文件；另有三组离线测试（Python 3.9–3.13、Windows 3.12）和一次 `pip install .` 后的 `bili --version`。全程不访问 bilibili。
+- `ci.yml`：每次 push / PR 跑版本一致性、`py_compile`、`--version`、`--help`、192 个子命令数量、`SKILL.md` frontmatter，检查没有登录态文件；另有三组离线测试（Python 3.9–3.13、Windows 3.12）和一次 `pip install .` 后的 `bili --version`。全程不访问 bilibili。
 - `release.yml`：只有 `CHANGELOG.md` 变更或手动触发时运行。读顶部版本号，同名 Release 已存在就跳过；否则打包 `bilibili-skill-<版本>.zip`（只含 SKILL.md、脚本、references、README、LICENSE、requirements），抽 CHANGELOG 当前段落当 release notes，再创建 Release。
 
 本地提交前至少跑：

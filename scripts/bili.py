@@ -53,7 +53,7 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.13.0"
+VERSION = "0.14.0"
 
 # WBI 签名用的字符重排表（64 位），来源：docs/misc/sign/wbi.md
 MIXIN_KEY_ENC_TAB = [
@@ -2428,10 +2428,15 @@ def _need_csrf(c: BiliClient) -> str:
     return csrf
 
 
+_SECRET_KEYS = ("csrf", "csrf_token", "access_key", "accesskey", "sessdata", "bili_jct",
+                "token", "dev_id")
+
+
 def _mask_csrf(d):
-    """dry-run 打印时把 csrf 打码：token 属于凭证，不该出现在日志/回答里。"""
+    """dry-run 打印时把 csrf / token 一类凭证打码：它们不该出现在日志或回答里。"""
     if isinstance(d, dict):
-        return {k: ("***(已自动带上)" if k == "csrf" else _mask_csrf(v)) for k, v in d.items()}
+        return {k: ("***(已自动带上)" if str(k).lower() in _SECRET_KEYS else _mask_csrf(v))
+                for k, v in d.items()}
     if isinstance(d, list):
         return [_mask_csrf(x) for x in d]
     return d
@@ -5319,6 +5324,114 @@ def cmd_msg_sys(c: BiliClient, a) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- 私信写接口（默认 dry-run，--yes 才发）
+_MSG_WEB = {"build": 0, "mobi_app": "web"}
+
+
+def _msg_dev_id(c: BiliClient) -> str:
+    """私信接口要一个稳定的 dev_id；用 UA 派生，保证同一台机器每次一致。"""
+    ua = c.s.headers.get("User-Agent") or "bili-skill"
+    return hashlib.md5(ua.encode()).hexdigest().upper()
+
+
+def cmd_msg_send(c: BiliClient, a) -> dict:
+    """发私信（web_im/send_msg，WBI）。默认只打印计划，--yes 才真正发送。"""
+    csrf = _need_csrf(c)
+    content = json.dumps({"content": a.text}, ensure_ascii=False)
+    query = c.sign({"w_src": 2, "web_location": 333.1296})
+    form = {
+        "msg[sender_uid]": str(_self_mid(c) or ""),
+        "msg[receiver_id]": str(a.talker_id),
+        "msg[receiver_type]": "1",
+        "msg[msg_type]": "1",
+        "msg[msg_status]": "0",
+        "msg[content]": content,
+        "msg[dev_id]": a.dev_id or _msg_dev_id(c),
+        "msg[timestamp]": str(round(time.time())),
+        "msg[new_face_version]": "0",
+        "csrf": csrf, "csrf_token": csrf,
+        **_MSG_WEB,
+    }
+    return _write(c, a, "POST", f"{VC_API}/web_im/v1/web_im/send_msg", params=query, form=form,
+                  note=f"给 talker_id={a.talker_id} 发一条私信，发出后不可撤回")
+
+
+def cmd_msg_ack(c: BiliClient, a) -> dict:
+    """把跟某人的会话标到指定 seqno 已读（update_ack，WBI，GET）。"""
+    csrf = _need_csrf(c)
+    seqno = a.seqno
+    if seqno is None:
+        # 不给就用最新一条的 seqno，等于「全部标已读」
+        me = to_int(_self_mid(c))
+        d, _ = _get_data(c, f"{VC_API}/svr_sync/v1/svr_sync/fetch_session_msgs",
+                         dict(_MSG_WEB, talker_id=a.talker_id, session_type=1, size=1,
+                              sender_device_id=1, web_location=333.1296), wbi=True)
+        seqno = (d or {}).get("max_seqno")
+        if not seqno:
+            raise BiliError(-404, "拿不到会话的最新 seqno，请用 --seqno 显式指定")
+        del me
+    params = c.sign({"talker_id": a.talker_id, "session_type": 1, "ack_seqno": seqno,
+                     "csrf": csrf, "csrf_token": csrf, **_MSG_WEB})
+    return _write(c, a, "GET", f"{VC_API}/session_svr/v1/session_svr/update_ack",
+                  params=params, note=f"把会话 {a.talker_id} 标到 seqno={seqno} 已读")
+
+
+def cmd_msg_del_session(c: BiliClient, a) -> dict:
+    """删掉一个私信会话（remove_session，WBI）；对不存在的人调用是空操作。"""
+    csrf = _need_csrf(c)
+    form = {"talker_id": str(a.talker_id), "session_type": "1",
+            "csrf_token": csrf, "csrf": csrf, **_MSG_WEB}
+    query = c.sign({"w_src": 2})
+    return _write(c, a, "POST", f"{VC_API}/session_svr/v1/session_svr/remove_session",
+                  params=query, form=form, note=f"删除会话 {a.talker_id}（只影响自己这边的列表）")
+
+
+def cmd_msg_top(c: BiliClient, a) -> dict:
+    """置顶/取消置顶会话（set_top，WBI）。"""
+    csrf = _need_csrf(c)
+    form = {"talker_id": str(a.talker_id), "session_type": "1", "op_type": str(a.op_type),
+            "csrf_token": csrf, "csrf": csrf, **_MSG_WEB}
+    query = c.sign({"w_src": 2})
+    return _write(c, a, "POST", f"{VC_API}/session_svr/v1/session_svr/set_top",
+                  params=query, form=form,
+                  note=("置顶会话" if a.op_type else "取消置顶") + f" talker_id={a.talker_id}")
+
+
+def cmd_msg_dnd(c: BiliClient, a) -> dict:
+    """私信免打扰开关（link_setting/set_msg_dnd）。"""
+    csrf = _need_csrf(c)
+    form = {"uid": str(a.talker_id), "setting": str(a.setting), "dnd_uid": str(a.talker_id),
+            "csrf_token": csrf, "csrf": csrf, **_MSG_WEB}
+    return _write(c, a, "POST", f"{VC_API}/link_setting/v1/link_setting/set_msg_dnd",
+                  form=form, note=f"对 {a.talker_id} 设置免打扰 setting={a.setting}")
+
+
+def cmd_msg_sys_read(c: BiliClient, a) -> dict:
+    """把系统通知标到某个 cursor 已读（sys-msg/update_cursor）。"""
+    csrf = _need_csrf(c)
+    params = {"csrf": csrf, "cursor": a.cursor, "has_up": 0, "build": 0, "mobi_app": "web"}
+    return _write(c, a, "POST", f"{MSG_API}/x/sys-msg/update_cursor", params=params,
+                  note=f"系统通知标已读到 cursor={a.cursor}")
+
+
+def cmd_msg_sys_del(c: BiliClient, a) -> dict:
+    """删掉一条系统通知（sys-msg/del_notify_list），不可恢复。"""
+    csrf = _need_csrf(c)
+    form = {"csrf": csrf, "ids[]": str(a.id), "type": str(a.type), "mobi_app": "android",
+            "build": "0"}
+    return _write(c, a, "POST", f"{MSG_API}/x/sys-msg/del_notify_list",
+                  params={"mobi_app": "android", "csrf": csrf}, form=form,
+                  note=f"删除系统通知 id={a.id}，不可恢复")
+
+
+def cmd_msg_del_feed(c: BiliClient, a) -> dict:
+    """删掉消息中心的一条（msgfeed/del：回复我/@我/收到的赞都可）。"""
+    csrf = _need_csrf(c)
+    form = {"tp": str(a.tp), "id": str(a.id), "csrf_token": csrf, "csrf": csrf, **_MSG_WEB}
+    return _write(c, a, "POST", f"{API}/x/msgfeed/del", form=form,
+                  note=f"删除消息中心条目 tp={a.tp} id={a.id}（tp：1 回复我 / 2 @我 / 3 收到的赞）")
+
+
 def cmd_article_info(c: BiliClient, a) -> dict:
     data, body = _get_data(c, f"{API}/x/article/viewinfo", {"id": a.id})
     d = data or {}
@@ -6483,6 +6596,46 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--page-size", type=int, default=20)
     sp.add_argument("--cursor", type=int, help="翻页游标，取上一页最后一条的 cursor")
     sp.add_argument("--limit", type=int, default=0)
+
+    # ---- 私信写接口（默认 dry-run，--yes 才发）
+    sp = add("msg-send", "发私信（web_im/send_msg，WBI；默认 dry-run）", cmd_msg_send)
+    sp.add_argument("talker_id", type=int, help="对方 mid")
+    sp.add_argument("text", help="正文，纯文本")
+    sp.add_argument("--dev-id", help="dev_id，不填按 UA 派生一个稳定的")
+    sp.add_argument("--yes", action="store_true", help="真的发送")
+
+    sp = add("msg-ack", "把会话标已读（update_ack，WBI；默认 dry-run）", cmd_msg_ack)
+    sp.add_argument("talker_id", type=int)
+    sp.add_argument("--seqno", type=int, help="标到哪个 seqno，不填取最新一条（=全部已读）")
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("msg-del-session", "删私信会话（remove_session，WBI；默认 dry-run）", cmd_msg_del_session)
+    sp.add_argument("talker_id", type=int)
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("msg-top", "置顶/取消置顶会话（set_top，WBI；默认 dry-run）", cmd_msg_top)
+    sp.add_argument("talker_id", type=int)
+    sp.add_argument("--op-type", type=int, choices=(1, 0), default=1, help="1=置顶 0=取消")
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("msg-dnd", "私信免打扰（set_msg_dnd；默认 dry-run）", cmd_msg_dnd)
+    sp.add_argument("talker_id", type=int)
+    sp.add_argument("--setting", type=int, default=1, help="1=开 0=关")
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("msg-sys-read", "系统通知标已读（sys-msg/update_cursor；默认 dry-run）", cmd_msg_sys_read)
+    sp.add_argument("cursor", type=int, help="标到这个 cursor（取 msg-sys 里某条的 cursor）")
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("msg-sys-del", "删一条系统通知（sys-msg/del_notify_list；默认 dry-run）", cmd_msg_sys_del)
+    sp.add_argument("id", type=int, help="msg-sys 输出里的 id")
+    sp.add_argument("--type", type=int, default=4)
+    sp.add_argument("--yes", action="store_true")
+
+    sp = add("msg-del-feed", "删消息中心一条（msgfeed/del；默认 dry-run）", cmd_msg_del_feed)
+    sp.add_argument("id", help="msg-at / msg-reply / msg-like 输出里的 id")
+    sp.add_argument("--tp", type=int, default=1, help="1=回复我 2=@我 3=收到的赞")
+    sp.add_argument("--yes", action="store_true")
 
     sp = add("api", "按文档 slug 调用接口（GET 直接发，POST 默认 dry-run）", cmd_api)
     sp.add_argument("slug", help="api-list 里的 slug，如 x-space-top-arc")

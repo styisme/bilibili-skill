@@ -252,7 +252,7 @@ class CliSurfaceTest(unittest.TestCase):
     def test_subcommand_count(self):
         parser = bili.build_parser()
         # argparse 私有结构，只在测试里摸一次；数量变了说明命令表被误改
-        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 184)
+        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 192)
 
 
 class RelationHistoryTest(unittest.TestCase):
@@ -938,6 +938,28 @@ class PiliPlusCommandsTest(unittest.TestCase):
         choices = parser._subparsers._group_actions[0].choices
         for name in ("msg-sessions", "msg-chat", "msg-unread", "msg-reply", "msg-sys"):
             self.assertIn(name, choices)
+
+    def test_private_message_write_commands_registered(self):
+        parser = bili.build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        for name in ("msg-send", "msg-ack", "msg-del-session", "msg-top", "msg-dnd",
+                     "msg-sys-read", "msg-sys-del", "msg-del-feed"):
+            self.assertIn(name, choices)
+
+    def test_write_dry_run_masks_tokens(self):
+        plan = bili._write(None, SimpleNamespace(yes=False), "POST", "https://x/y",
+                           params={"csrf": "secret", "cursor": 1},
+                           form={"csrf_token": "secret2", "msg[content]": "hi"})
+        self.assertTrue(plan["dry_run"])
+        self.assertEqual(plan["params"]["csrf"], "***(已自动带上)")
+        self.assertEqual(plan["form"]["csrf_token"], "***(已自动带上)")
+        self.assertEqual(plan["form"]["msg[content]"], "hi")
+
+    def test_msg_dev_id_is_stable(self):
+        fake = SimpleNamespace(s=SimpleNamespace(headers={"User-Agent": "UA/1"}))
+        first = bili._msg_dev_id(fake)
+        self.assertEqual(first, bili._msg_dev_id(fake))
+        self.assertEqual(len(first), 32)
 
     def test_like_count_accepts_int_and_dict(self):
         self.assertEqual(bili._like_count({"counts": 7}, []), 7)

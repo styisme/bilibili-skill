@@ -5,6 +5,31 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.14.0] - 2026-12-31
+
+私信的写接口也补上，全部走统一写出口：默认 dry-run 打印计划，加 `--yes` 才发送，csrf 与 token 自动打码。命令数 184 → 192，测试 113 → 116。
+
+### Added
+
+- `msg-send <talker_id> <text> [--dev-id]`：发私信（`web_im/send_msg`，WBI）。表单按 web 端形态组装（`msg[sender_uid]` / `msg[receiver_id]` / `msg[content]` 等），`dev_id` 不填就按 UA 派生一个稳定值。
+- `msg-ack <talker_id> [--seqno]`：把会话标已读（`update_ack`，WBI，GET）。不给 `--seqno` 时自动取会话最新一条的 seqno，等于「全部已读」。
+- `msg-del-session <talker_id>`：删除会话（`remove_session`，WBI），只影响自己这边的列表。
+- `msg-top <talker_id> --op-type 1|0`：置顶 / 取消置顶（`set_top`，WBI）。
+- `msg-dnd <talker_id> --setting 1|0`：免打扰（`set_msg_dnd`）。
+- `msg-sys-read <cursor>`：系统通知标已读（`sys-msg/update_cursor`）。
+- `msg-sys-del <id> [--type 4]`：删一条系统通知（`sys-msg/del_notify_list`），不可恢复。
+- `msg-del-feed <id> --tp 1|2|3`：删消息中心一条（`msgfeed/del`，1 回复我 / 2 @我 / 3 收到的赞）。
+- 新增 3 个离线用例：8 个私信写命令注册、dry-run 打码（`csrf` / `csrf_token`，其余字段原样）、`dev_id` 由 UA 派生且稳定；子命令数量断言同步到 192。
+
+### Fixed
+
+- dry-run 打码范围从只有 `csrf` 扩到 `csrf` / `csrf_token` / `access_key` / `sessdata` / `bili_jct` / `token` / `dev_id`：私信接口同时要 `csrf` 和 `csrf_token`，旧的只遮前者，会把另一半凭证打到日志里。
+
+### Notes
+
+- `msg-send` 的参数形态用真实请求验证过（服务端返回 `msg_key` 即视为已建消息）；其余写接口只做 dry-run 校验，没有在真实对象上执行。
+- `SKILL.md` 写死一条：发私信属于「替用户说话」，除非用户明确给出对象和内容，否则只跑 dry-run 给他看，不许自己加 `--yes`。
+
 ## [0.13.0] - 2026-12-31
 
 补上私信。PiliPlus 的 `api.dart` 里有完整的私聊块，这些端点本来就在 477 条目录里（`api` 能调），但一直没包装成命令。命令数 179 → 184，测试 111 → 113。

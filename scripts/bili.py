@@ -53,11 +53,27 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.15.0"
-try:  # PiliPlus 补充端点目录（自动生成，见 scripts/build_piliplus_catalog.py）
-    from piliplus_catalog import PILIPLUS as _PP_ENDPOINTS
-except Exception:  # 单独拷走 bili.py 时也能跑，只是少了 pp-* 命令
-    _PP_ENDPOINTS = []
+VERSION = "0.15.1"
+def _load_pp_catalog():
+    """按文件位置加载 PiliPlus 端点目录，不依赖脚本目录在 sys.path 里。"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    try:
+        from piliplus_catalog import PILIPLUS
+        return list(PILIPLUS)
+    except Exception:
+        import importlib.util
+        path = os.path.join(here, "piliplus_catalog.py")
+        if not os.path.exists(path):
+            return []
+        spec = importlib.util.spec_from_file_location("piliplus_catalog", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return list(mod.PILIPLUS)
+
+
+_PP_ENDPOINTS = _load_pp_catalog()  # 单独拷走 bili.py 时为 []，只是少了 pp-* 命令
 
 APP_KEY = "dfca71928277209b"   # PiliPlus 客户端内置的 appkey/appsec，app 域接口要用
 APP_SEC = "b5475a8825547a4fc26c7d518eaaa02e"

@@ -5,6 +5,12 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.15.1] - 2026-12-31
+
+### Fixed
+
+- 修 `pp-*` 命令在某些加载方式下丢失的问题：`bili.py` 以前靠 `import piliplus_catalog`，当脚本不是从 `scripts/` 目录启动（例如用 `importlib` 按路径加载、或 `sys.path` 里没有 `scripts/`）时导入失败，138 个命令静默消失，子命令数退回 193。现在按 `__file__` 所在目录先补 `sys.path`，再退回按文件路径加载。
+
 ## [0.15.0] - 2026-12-31
 
 把 PiliPlus 剩下的端点全部收进来：不再逐一手写 wrapper，而是一条端点一个 `pp-*` 命令，参数统一 `--param k=v`。命令数 192 → 330，测试 116 → 119。

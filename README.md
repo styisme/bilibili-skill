@@ -84,6 +84,17 @@ python -X utf8 scripts/bili.py --version        # bili.py 0.8.1
 xcopy /E /I bilibili-skill "%LOCALAPPDATA%\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\bilibili"
 ```
 
+### 豆包插件（一键安装，不用自己配环境）
+
+同一个能力的豆包插件版，打开链接确认安装后即可在会话里直接用：
+
+**https://www.doubao.com/share-plugin/cgtf6h1wfclv7wumgjk733qknfo7zyd9**
+
+- 安装后在新会话的输入框下方「技能·插件」里选「B站数据助手」，或输入 `@` 查找（业务 Skill 名为 `bilibili-data`，随包带同一份 `bili.py` 与 `references/`）
+- 首次使用先跑 `doctor` 自检；依赖仍是 `python3` + `requests`，扫码登录加 `segno`，下载合并加 `ffmpeg`
+- 插件**不携带任何 Cookie**，登录态只写在使用者自己机器的 `~/.bilibili-skill/cookie.txt`，用 `login-import` 或 `login-qr` 建立；不要把 Cookie 贴进对话或截图
+- 插件版随作者上传更新，这个链接始终指向最新版本；插件里 `login-import` 的默认落点是家目录而不是 `scripts/`（插件包可能只读）
+
 `SKILL.md` 是给模型看的入口，`references/` 放端点表、字段说明、登录与创作中心的细节，`scripts/bili.py` 是唯一可执行文件。
 
 ## 快速开始

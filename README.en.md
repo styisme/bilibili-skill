@@ -90,6 +90,18 @@ The same capability is also packaged as a Doubao plugin. Open the link and confi
 - The plugin carries **no cookies**: login state is written only to `~/.bilibili-skill/cookie.txt` on your own machine via `login-import` or `login-qr`. Never paste cookies into a chat or a screenshot
 - The plugin is updated by the author, so this link always points to the latest upload; inside the plugin, `login-import` defaults to your home directory rather than `scripts/` (the plugin package may be read-only)
 
+How the plugin package maps to this repo (as of plugin v1.0.1, uploaded 2026-12-31):
+
+| Item | Plugin v1.0.1 | Repo `main` |
+| --- | --- | --- |
+| `scripts/bili.py` | `0.11.0` | `0.11.0` |
+| `references/` (`api-catalog` `auth` `creator` `endpoints` `fields` `upstream`) | identical to the repo | same |
+| Default login-state location | `~/.bilibili-skill/cookie.txt` | `scripts/bili_cookie.txt` (override with `--cookie-file`) |
+| Commands | 162 subcommands | 162 subcommands |
+| `tests/`, `CHANGELOG.md`, `README` | not shipped | present |
+
+The plugin is a **packaged snapshot**: code changes in the repo do not propagate automatically — re-upload the plugin and the link starts serving the new build. Conversely, editing the script inside the plugin directory only changes your local copy, not the repo.
+
 ## Quick start
 
 ```bash

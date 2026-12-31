@@ -96,6 +96,18 @@ xcopy /E /I bilibili-skill "%LOCALAPPDATA%\Doubao\User Data\Default\.doubao\agen
 - 插件**不携带任何 Cookie**，登录态只写在使用者自己机器的 `~/.bilibili-skill/cookie.txt`，用 `login-import` 或 `login-qr` 建立；不要把 Cookie 贴进对话或截图
 - 插件版随作者上传更新，这个链接始终指向最新版本；插件里 `login-import` 的默认落点是家目录而不是 `scripts/`（插件包可能只读）
 
+插件包与仓库的对应关系（以 2026-12-31 上传的插件 v1.0.1 为准）：
+
+| 项目 | 插件 v1.0.1 | 仓库 `main` |
+| --- | --- | --- |
+| `scripts/bili.py` | `0.11.0` | `0.11.0` |
+| `references/`（`api-catalog` `auth` `creator` `endpoints` `fields` `upstream`） | 与仓库逐字一致 | 同左 |
+| 登录态默认落点 | `~/.bilibili-skill/cookie.txt` | `scripts/bili_cookie.txt`（可用 `--cookie-file` 改） |
+| 命令集 | 162 个子命令 | 162 个子命令 |
+| `tests/`、`CHANGELOG.md`、`README` | 不随包 | 有 |
+
+插件是**打包快照**：仓库改完代码不会自动同步，需要重新上传一次插件、链接才会变新。反过来，改插件目录里的脚本等于只改了你本机这一份，不会回到仓库。
+
 `SKILL.md` 是给模型看的入口，`references/` 放端点表、字段说明、登录与创作中心的细节，`scripts/bili.py` 是唯一可执行文件。
 
 ## 快速开始

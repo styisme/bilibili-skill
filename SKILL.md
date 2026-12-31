@@ -377,7 +377,7 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" pp-pgc-review-short-post --param me
 - `live-playurl-v2` 的 `--stream-format` 是流的封装（0=flv 1=ts 2=fmp4），不要和全局 `--format`（输出格式）混。
 - `live-rank` / `live-guards` 不给 `--ruid` 时会按房间号反查主播 uid；小房间的贡献榜可能返回空列表，不是报错。
 - `live-danmu-info` 的 token 是按登录态签发的短期凭证，默认只打长度，需要时加 `--show-token`；直播流地址有时效和地区限制，拿到就用。
-- 更多 PiliPlus 端点（共 167 条补充，未封装的走 `raw` 透传）：[`references/piliplus.md`](references/piliplus.md)
+- PiliPlus 端点全量 167 条：31 个手写命令 + 137 个 `pp-*`，完整清单见 [`references/piliplus.md`](references/piliplus.md)
 
 ## 下载 / 报告 / 转录 / 缓存 / 批量
 
@@ -844,5 +844,5 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" raw https://api.bilibili.com/x/xxx 
 - `references/fields.md`：视频/用户/评论/搜索/直播/番剧/动态的核心字段、评论区类型码、清晰度与格式码、分区 tid。
 - `references/auth.md`：WBI 签名算法（含重排表）、buvid3/4、Cookie 字段、公共错误码。
 - `references/creator.md`：创作中心 38 个接口的参数/返回/踩坑、上传五段链路、类型码与实测结论。
-- `references/piliplus.md`：从 PiliPlus 源码扫出来的 167 条补充端点（18 条已封装成命令，其余用 `raw` 透传），含参数与踩坑。
+- `references/piliplus.md`：从 PiliPlus 源码扫出来的 167 条端点全量清单（31 个手写命令 + 137 个 `pp-*`），含参数提示、实测调用与踩坑。
 - `references/upstream.md`：上游来源说明——实际参考 `inkn/bilibili-API`（原 `SocialSisterYi/bilibili-API-collect` 已关停删档），在线查文档走 fork 的 `docs/`。

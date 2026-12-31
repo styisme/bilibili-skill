@@ -19,7 +19,7 @@ An unofficial bilibili CLI plus Agent Skill: query public data with one command,
 
 ## Features
 
-- **330 subcommands**: 241 public/personal-data/PiliPlus commands (20 need login; includes 137 `pp-*` endpoint commands plus `pp-list`; writes are dry-run by default), 80 Creator Center (67 read / 13 write), 8 auth, 1 raw passthrough.
+- **331 subcommands**: 241 public/personal-data/PiliPlus commands (20 need login; includes 137 `pp-*` endpoint commands plus `pp-list`; writes are dry-run by default), 80 Creator Center (67 read / 13 write), 8 auth, 1 raw passthrough.
 - **Only `requests`**: WBI signing, `buvid3` bootstrap and layered cookie loading are built in — no third-party signing library.
 - **Multiple accounts**: `--cookie-file` selects both the source and the destination, so accounts never overwrite each other.
 - **Safe writes**: every write command is dry-run by default (prints method / URL / params with `csrf` masked); add `--yes` to actually send.
@@ -98,7 +98,7 @@ How the plugin package maps to this repo (as of plugin v1.0.1, uploaded 2026-12-
 | `SKILL.md` | plugin-adapted: `name: bilibili-data`, plus `metadata.display_name` / `icon`, two extra sections ("首次使用", "执行边界"), cookie paths moved to the home directory | `name: bilibili`, no `metadata` block |
 | `references/` (`api-catalog` `auth` `creator` `endpoints` `fields` `piliplus` `upstream`) | identical to the repo | same |
 | Default login-state location | `~/.bilibili-skill/cookie.txt` | `scripts/bili_cookie.txt` (override with `--cookie-file`) |
-| Commands | 330 subcommands | 330 subcommands |
+| Commands | 331 subcommands | 331 subcommands |
 | `tests/`, `CHANGELOG.md`, `README` | not shipped | present |
 
 The plugin is a **packaged snapshot**: code changes in the repo do not propagate automatically — re-upload the plugin and the link starts serving the new build. Conversely, editing the script inside the plugin directory only changes your local copy, not the repo.
@@ -200,7 +200,7 @@ The full list is in [`references/api-catalog.md`](references/api-catalog.md); th
 
 ```
 SKILL.md                 # Agent entry point: when to use, how to call, pitfalls
-scripts/bili.py          # the only executable, 330 subcommands
+scripts/bili.py          # the only executable, 331 subcommands
 references/
   auth.md                # login: import / QR / credential rules
   endpoints.md           # public + Creator Center endpoint tables

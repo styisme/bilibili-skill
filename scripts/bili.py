@@ -53,7 +53,7 @@ API = "https://api.bilibili.com"          # 主站 API 域名
 LIVE_API = "https://api.live.bilibili.com" # 直播 API 域名
 
 # 版本号：发版时改这里 + git tag，遵循语义化版本（修 bug 升 patch，加命令/参数升 minor）
-VERSION = "0.15.1"
+VERSION = "0.16.0"
 def _load_pp_catalog():
     """按文件位置加载 PiliPlus 端点目录，不依赖脚本目录在 sys.path 里。"""
     here = os.path.dirname(os.path.abspath(__file__))
@@ -4786,6 +4786,34 @@ def cmd_pgc_playurl(c: BiliClient, a) -> dict:
     return out
 
 
+def cmd_tv_playurl(c: BiliClient, a) -> dict:
+    """TV/客户端播放地址（x/tv/playurl），走 appkey 签名；object_id 是 aid 或 epid。"""
+    params = {
+        "actionKey": "appkey", "cid": a.cid, "fourk": 1, "is_proj": 1,
+        "object_id": a.object_id, "mobi_app": "android", "platform": "android",
+        "playurl_type": a.playurl_type, "protocol": 0, "qn": a.qn,
+    }
+    if a.access_key:
+        params["access_key"] = a.access_key
+        params["mobile_access_key"] = a.access_key
+    body = c.get_json(f"{API}/x/tv/playurl", _pp_app_sign(params))
+    res = body.get("result")
+    if res is None:
+        res = body.get("data") or {}
+    out = compact({
+        "object_id": a.object_id, "cid": a.cid, "type": "pgc" if a.playurl_type == 2 else "ugc",
+        "quality": res.get("quality"), "format": res.get("format"),
+        "accept_quality": res.get("accept_quality"), "accept_format": res.get("accept_format"),
+        "duration": res.get("timelength"),
+    })
+    if res.get("durl"):
+        out["mp4"] = [compact({"order": x.get("order"), "length": x.get("length"), "url": x.get("url")})
+                      for x in res["durl"]]
+    if a.raw:
+        out["raw"] = res
+    return out
+
+
 def cmd_pgc_status(c: BiliClient, a) -> dict:
     """我对某部番剧的追番状态与看到第几集（pgc/view/web/season/user/status）。"""
     data, body = _get_data(c, f"{API}/pgc/view/web/season/user/status", {"season_id": a.season_id})
@@ -6619,6 +6647,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--season-id", type=int, help="可选，传了会更准")
     sp.add_argument("--qn", type=int, default=80, help="清晰度：80=1080P 112=1080P+ 120=4K")
     sp.add_argument("--fnval", type=int, default=4048, help="视频流格式，默认 4048(DASH 全特性)")
+
+    sp = add("tv-playurl", "TV/客户端播放地址（x/tv/playurl），appkey 签名", cmd_tv_playurl)
+    sp.add_argument("--cid", type=int, required=True, help="视频 cid")
+    sp.add_argument("--object-id", type=int, required=True, help="aid（ugc）或 epid（pgc）")
+    sp.add_argument("--playurl-type", type=int, default=1, choices=[1, 2], help="1=ugc 普通投稿，2=pgc 番剧影视")
+    sp.add_argument("--qn", type=int, default=80, help="清晰度：64=720P 80=1080P 112=1080P+")
+    sp.add_argument("--access-key", help="可选，app 端 access_key；会员清晰度需要")
 
     sp = add("pgc-status", "我对某部番剧的追番状态（pgc/view/web/season/user/status）", cmd_pgc_status)
     sp.add_argument("season_id", type=int)

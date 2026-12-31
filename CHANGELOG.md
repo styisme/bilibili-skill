@@ -5,6 +5,17 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本：修 bug 升 PATCH，新增命令/参数升 MINOR，破坏兼容才升 MAJOR。
 
+## [0.16.0] - 2026-12-31
+
+### Added
+
+- `tv-playurl --cid --object-id [--playurl-type 1|2] [--qn] [--access-key]`：TV/app 端播放地址（`x/tv/playurl`）。这个端点要 appkey 签名，`pp-*` 的通用路径覆盖不了，所以单独手写；实测 `--cid 62131 --object-id 2` 返回 `code 0` 和 mp4 直链。
+
+### Docs
+
+- `references/piliplus.md` 新增「实测通过的调用」对照表：`pp-app-x-v2-space`（参数是 `vmid`）、`pp-x-v3-fav-folder-created-list`（必须带 `ps`/`pn`）、`pp-x-polymer-web-dynamic-v1-uplist`（不要传 `offset`，传了 `-400`）等，均按真实返回核对过。
+- 命令数 330 → 331，测试断言同步。
+
 ## [0.15.1] - 2026-12-31
 
 ### Fixed

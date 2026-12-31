@@ -336,6 +336,24 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" pp-pgc-review-short-post --param me
 - **`risky` 的三条**（`x/passport-user/guest/reg`、`x/upload/web/image`、`live-trace .../x25Kn`）默认拒绝，确知后果才加 `--force`。
 - 137 条里绝大多数是读接口；写接口一律走 `_write`，不会误发。
 
+### 实测通过的调用（照这个抄）
+
+| 想做什么 | 命令 |
+| --- | --- |
+| 看某人主页信息（app 域，参数名是 `vmid` 不是 `mid`） | `pp-app-x-v2-space --param vmid=672346917` |
+| 某人专栏列表 | `pp-app-x-v2-space-article --param vmid=672346917` |
+| app 搜索推荐词 | `pp-app-x-v2-search-recommend` |
+| 直播主播信息 | `pp-live-live-user-v1-master-info --param uid=672346917` |
+| 直播分区列表 | `pp-live-room-v1-area-getlist --param parent_area_id=1` |
+| 搜索联想词 | `pp-x-web-interface-suggest --param term=罗小黑` |
+| 硬币余额 | `pp-account-site-getcoin --cookie-file ~/.bilibili-skill/cookie.txt` |
+| 我建的收藏夹（必须带 `ps`/`pn`，只给 `up_mid` 会 -400） | `pp-x-v3-fav-folder-created-list --param up_mid=672346917 --param ps=20 --param pn=1` |
+| 关注的分组动态（**不要传 offset**，传了 -400） | `pp-x-polymer-web-dynamic-v1-uplist` |
+| 直播间 SuperChat | `pp-live-av-v1-superchat-getmessagelist --param room_id=22625025` |
+| TV/app 端取流（需 appkey 签名，已单独做成命令） | `tv-playurl --cid 62131 --object-id 2` |
+
+参数不全的端点先查 `pp-list --search <关键词>` 拿参数提示，再按服务端 `-400` 提示补 `--param`。
+
 | 命令 | 端点 | 方法 | 参数（提示） |
 | --- | --- | --- | --- |
 | `pp-account-site-getcoin` | `account.bilibili.com/site/getCoin` | GET | — |

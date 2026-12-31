@@ -252,7 +252,7 @@ class CliSurfaceTest(unittest.TestCase):
     def test_subcommand_count(self):
         parser = bili.build_parser()
         # argparse 私有结构，只在测试里摸一次；数量变了说明命令表被误改
-        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 330)
+        self.assertEqual(len(parser._subparsers._group_actions[0].choices), 331)
 
 
 class RelationHistoryTest(unittest.TestCase):

@@ -267,7 +267,7 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" api <slug> --form k=v --form k2=v2 
 
 ## 账号状态 / 消息 / 热搜 / 直播补充 / 赛事（PiliPlus 收录）
 
-这一节是 PiliPlus 接口里手写封装的部分：22 个读 + 8 个私信写（写的一律默认 dry-run）。带「需登录」的要挂 `--cookie-file`，其余匿名可用。剩下的 137 条端点用通用的 `pp-*` 命令覆盖，见下一节。
+这一节是 PiliPlus 接口里手写封装的部分：23 个读 + 8 个私信写（写的一律默认 dry-run）。带「需登录」的要挂 `--cookie-file`，其余匿名可用。剩下的 137 条端点用通用的 `pp-*` 命令覆盖，见下一节。
 
 ```bash
 # 我对某支视频的赞/币/藏/关注状态（需登录；返回 liked/coins/favorited/following_uploader）
@@ -275,6 +275,8 @@ python -X utf8 "<SKILL_DIR>/scripts/bili.py" video-status BV1xx411c7mD --cookie-
 
 # 番剧：播放地址（带登录态才有会员清晰度）、我的追番进度、索引筛选项、长评短评
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" pgc-playurl --ep-id 9401130 --qn 80 --fnval 4048 --cookie-file ~/.bilibili-skill/cookie.txt
+# TV/app 端取流（ugc：object_id 给 aid；pgc：给 epid 且 --playurl-type 2）
+python -X utf8 "<SKILL_DIR>/scripts/bili.py" tv-playurl --cid 62131 --object-id 2
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" pgc-status 33378 --cookie-file ~/.bilibili-skill/cookie.txt
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" pgc-index-options --season-type 1
 python -X utf8 "<SKILL_DIR>/scripts/bili.py" pgc-reviews 28228775 --limit 5
@@ -712,9 +714,10 @@ creator-post "https://member.bilibili.com/x/xxx" --json @body.json
 | `creator-tag-check <tag>` | 标签可用性 | — |
 | `creator-desc-format` | 简介模板规则 | `--tid` `--copyright` |
 | `creator-tids` | 新版分区 ID 列表 | — |
-| **PiliPlus 补充（30 + 138）** | | 30 个手写命令 + 137 个 pp-* 端点 + pp-list |
+| **PiliPlus 补充（31 + 138）** | | 31 个手写命令 + 137 个 pp-* 端点 + pp-list |
 | `video-status <id>` | 我对视频的赞/币/藏/关注（需登录） | — |
 | `pgc-playurl` | 番剧播放地址 | `--ep-id` `--cid` `--qn` `--fnval` |
+| `tv-playurl` | TV/app 端播放地址（appkey 签名） | `--cid` `--object-id` `--playurl-type` `--qn` |
 | `pgc-status <season_id>` | 我的追番状态（需登录） | — |
 | `pgc-index-options` | 番剧索引筛选项 | `--season-type` `--type` |
 | `pgc-reviews <media_id>` | 番剧短评/长评 | `--type` `--sort` `--ps` `--cursor` `--limit` |

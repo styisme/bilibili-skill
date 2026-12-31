@@ -90,9 +90,9 @@ The same capability is also packaged as a Doubao plugin. Open the link and confi
 - The plugin carries **no cookies**: login state is written only to `~/.bilibili-skill/cookie.txt` on your own machine via `login-import` or `login-qr`. Never paste cookies into a chat or a screenshot
 - The plugin is updated by the author, so this link always points to the latest upload; inside the plugin, `login-import` defaults to your home directory rather than `scripts/` (the plugin package may be read-only)
 
-How the plugin package maps to this repo (as of plugin v1.0.3, uploaded 2026-12-31):
+How the plugin package maps to this repo (as of plugin v1.0.4, uploaded 2026-12-31):
 
-| Item | Plugin v1.0.3 | Repo `main` |
+| Item | Plugin v1.0.4 | Repo `main` |
 | --- | --- | --- |
 | `scripts/bili.py` | `0.11.0` | `0.11.0` |
 | `SKILL.md` | plugin-adapted: `name: bilibili-data`, plus `metadata.display_name` / `icon`, two extra sections ("首次使用", "执行边界"), cookie paths moved to the home directory | `name: bilibili`, no `metadata` block |

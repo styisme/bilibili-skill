@@ -96,11 +96,11 @@ xcopy /E /I bilibili-skill "%LOCALAPPDATA%\Doubao\User Data\Default\.doubao\agen
 - 插件**不携带任何 Cookie**，登录态只写在使用者自己机器的 `~/.bilibili-skill/cookie.txt`，用 `login-import` 或 `login-qr` 建立；不要把 Cookie 贴进对话或截图
 - 插件版随作者上传更新，这个链接始终指向最新版本；插件里 `login-import` 的默认落点是家目录而不是 `scripts/`（插件包可能只读）
 
-插件包与仓库的对应关系（以 2026-12-31 上传的插件 v1.0.3 为准）：
+插件包与仓库的对应关系（以 2026-12-31 上传的插件 v1.0.4 为准）：
 
-| 项目 | 插件 v1.0.3 | 仓库 `main` |
+| 项目 | 插件 v1.0.4 | 仓库 `main` |
 | --- | --- | --- |
-| `scripts/bili.py` | `0.17.0` | `0.17.0` |
+| `scripts/bili.py` | `0.18.0` | `0.18.0` |
 | `SKILL.md` | 插件适配版：`name: bilibili-data`，加 `metadata.display_name` / `icon`，多「首次使用」「执行边界」两节，Cookie 路径改家目录 | `name: bilibili`，无 `metadata` 段 |
 | `references/`（`api-catalog` `auth` `creator` `endpoints` `fields` `piliplus` `upstream`） | 与仓库逐字一致 | 同左 |
 | 登录态默认落点 | `~/.bilibili-skill/cookie.txt` | `scripts/bili_cookie.txt`（可用 `--cookie-file` 改） |
